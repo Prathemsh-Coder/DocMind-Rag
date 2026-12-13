@@ -52,6 +52,25 @@ async def init_db() -> None:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
 
+        # Safe idempotent migration for multi-user owner_id isolation
+        await conn.execute(
+            text("ALTER TABLE documents ADD COLUMN IF NOT EXISTS owner_id UUID")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_documents_owner_id ON documents (owner_id)")
+        )
+        await conn.execute(
+            text("ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_sha256_hash_key")
+        )
+        await conn.execute(
+            text(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_owner_sha256
+                ON documents (owner_id, sha256_hash)
+                """
+            )
+        )
+
         # Full-text search GIN index for hybrid search (keyword + vector)
         await conn.execute(
             text(

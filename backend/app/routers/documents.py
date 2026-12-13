@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import AuthenticatedUser, get_current_user
 from app.config import get_settings
 from app.db import get_db
 from app.models import Document, DocumentChunk
@@ -46,10 +47,17 @@ async def _read_upload_with_limit(file: UploadFile, max_bytes: int) -> bytes:
 
 
 @router.get("", response_model=DocumentListOut)
-async def list_documents(db: AsyncSession = Depends(get_db)) -> DocumentListOut:
+async def list_documents(
+    user: AuthenticatedUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> DocumentListOut:
     settings = get_settings()
     rows = (
-        await db.execute(select(Document).order_by(Document.created_at.desc()))
+        await db.execute(
+            select(Document)
+            .where(Document.owner_id == user.id)
+            .order_by(Document.created_at.desc())
+        )
     ).scalars().all()
     return DocumentListOut(
         documents=[DocumentOut.model_validate(d) for d in rows],
@@ -62,9 +70,10 @@ async def list_documents(db: AsyncSession = Depends(get_db)) -> DocumentListOut:
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
+    user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentOut:
-    _upload_limiter.check(get_client_ip(request))
+    _upload_limiter.check(f"{user.id}:{get_client_ip(request)}")
     settings = get_settings()
 
     # Early reject via Content-Length if present
@@ -80,9 +89,14 @@ async def upload_document(
     raw_bytes = await _read_upload_with_limit(file, settings.max_file_size_bytes)
     sha256_hash = hashlib.sha256(raw_bytes).hexdigest()
 
-    # Deduplication check
+    # Per-user deduplication check
     existing = (
-        await db.execute(select(Document).where(Document.sha256_hash == sha256_hash))
+        await db.execute(
+            select(Document).where(
+                Document.owner_id == user.id,
+                Document.sha256_hash == sha256_hash,
+            )
+        )
     ).scalar_one_or_none()
     if existing is not None:
         if existing.status == "ready":
@@ -93,8 +107,12 @@ async def upload_document(
         await db.delete(existing)
         await db.commit()
 
-    # Workspace document quota check
-    doc_count = (await db.execute(select(func.count(Document.id)))).scalar_one()
+    # Per-user document quota check
+    doc_count = (
+        await db.execute(
+            select(func.count(Document.id)).where(Document.owner_id == user.id)
+        )
+    ).scalar_one()
     if doc_count >= settings.MAX_DOCUMENTS:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -135,6 +153,7 @@ async def upload_document(
         ) from exc
 
     doc = Document(
+        owner_id=user.id,
         filename=extracted.filename,
         content_type=extracted.content_type,
         file_size_bytes=len(raw_bytes),
@@ -174,10 +193,16 @@ async def upload_document(
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: UUID,
+    user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     doc = (
-        await db.execute(select(Document).where(Document.id == document_id))
+        await db.execute(
+            select(Document).where(
+                Document.id == document_id,
+                Document.owner_id == user.id,
+            )
+        )
     ).scalar_one_or_none()
     if doc is None:
         raise HTTPException(

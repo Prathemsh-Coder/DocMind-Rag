@@ -11,6 +11,7 @@ from app.services.embeddings import embed_texts
 async def retrieve_relevant_chunks(
     db: AsyncSession,
     question: str,
+    owner_id: UUID,
     document_ids: list[UUID] | None = None,
 ) -> list[dict]:
     """Hybrid search combining pgvector cosine similarity and Postgres FTS via RRF."""
@@ -35,6 +36,7 @@ async def retrieve_relevant_chunks(
             similarity_expr,
         )
         .join(Document, Document.id == DocumentChunk.document_id)
+        .where(Document.owner_id == owner_id)
         .where(Document.status == "ready")
         .where(1.0 - distance_expr >= settings.MIN_SIMILARITY_SCORE)
         .order_by(distance_expr.asc())
@@ -61,6 +63,7 @@ async def retrieve_relevant_chunks(
             fts_rank,
         )
         .join(Document, Document.id == DocumentChunk.document_id)
+        .where(Document.owner_id == owner_id)
         .where(Document.status == "ready")
         .where(ts_vec.op("@@")(ts_query))
         .order_by(fts_rank.desc())

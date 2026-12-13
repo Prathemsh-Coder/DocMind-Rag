@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://rag:rag_password@localhost:5432/rag_db"
 
+    # Supabase Auth (required for multi-user isolation)
+    SUPABASE_URL: str = ""
+    SUPABASE_ANON_KEY: str = ""
+
     # Providers
     LLM_PROVIDER: Literal["openai", "groq", "ollama"] = "openai"
     EMBEDDING_PROVIDER: Literal["openai", "gemini", "ollama"] = "openai"

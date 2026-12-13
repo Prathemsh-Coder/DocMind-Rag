@@ -1,3 +1,5 @@
+import { supabase } from "../lib/supabase";
+
 export interface DocumentItem {
   id: string;
   filename: string;
@@ -36,6 +38,13 @@ export interface ChatTurn {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (!supabase) return {};
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function parseError(res: Response): Promise<string> {
   try {
     const body = await res.json();
@@ -47,7 +56,8 @@ async function parseError(res: Response): Promise<string> {
 }
 
 export async function fetchDocuments(): Promise<DocumentListResponse> {
-  const res = await fetch(`${API_BASE}/api/documents`);
+  const headers = await getAuthHeaders();
+  const res = await fetch(`${API_BASE}/api/documents`, { headers });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
@@ -55,8 +65,10 @@ export async function fetchDocuments(): Promise<DocumentListResponse> {
 export async function uploadDocument(file: File): Promise<DocumentItem> {
   const form = new FormData();
   form.append("file", file);
+  const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/api/documents/upload`, {
     method: "POST",
+    headers,
     body: form,
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -64,8 +76,10 @@ export async function uploadDocument(file: File): Promise<DocumentItem> {
 }
 
 export async function deleteDocument(id: string): Promise<void> {
+  const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/api/documents/${encodeURIComponent(id)}`, {
     method: "DELETE",
+    headers,
   });
   if (!res.ok) throw new Error(await parseError(res));
 }
@@ -84,9 +98,10 @@ export async function streamChat(
   },
   signal?: AbortSignal
 ): Promise<void> {
+  const authHeaders = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/api/chat/stream`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...authHeaders },
     body: JSON.stringify(params),
     signal,
   });

@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 import {
   deleteDocument,
   DocumentItem,
   fetchDocuments,
   uploadDocument,
 } from "./api/client";
+import { AuthScreen } from "./components/AuthScreen";
 import { ChatArea } from "./components/ChatArea";
 import { DocumentSidebar } from "./components/DocumentSidebar";
+import { supabase } from "./lib/supabase";
 
 const MAX_MB = 10;
 const ALLOWED_EXTS = [".pdf", ".txt", ".md", ".csv", ".docx"];
 
 export function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!supabase);
+
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [maxDocuments, setMaxDocuments] = useState(50);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -29,19 +35,37 @@ export function App() {
     localStorage.setItem("docmind-theme", theme);
   }, [theme]);
 
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthReady(true);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (!nextSession) {
+        setDocuments([]);
+        setSelectedIds([]);
+        setBanner(null);
+      }
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
   const loadDocuments = useCallback(async () => {
+    if (!session) return;
     try {
       const data = await fetchDocuments();
       setDocuments(data.documents);
       setMaxDocuments(data.max_documents);
     } catch {
-      // Backend may still be starting up
+      // Backend may still be waking up
     }
-  }, []);
+  }, [session]);
 
   useEffect(() => {
-    void loadDocuments();
-  }, [loadDocuments]);
+    if (session) void loadDocuments();
+  }, [session, loadDocuments]);
 
   async function handleUpload(file: File) {
     setBanner(null);
@@ -102,6 +126,27 @@ export function App() {
     );
   }
 
+  async function handleSignOut() {
+    if (supabase) await supabase.auth.signOut();
+  }
+
+  if (!authReady) {
+    return (
+      <div className="auth-shell">
+        <p style={{ color: "var(--text-muted)" }}>Loading...</p>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+      />
+    );
+  }
+
   return (
     <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <DocumentSidebar
@@ -110,11 +155,13 @@ export function App() {
         selectedIds={selectedIds}
         uploading={uploading}
         banner={banner}
+        userEmail={session.user.email ?? null}
         onToggleSelect={handleToggleSelect}
         onUpload={handleUpload}
         onDelete={handleDelete}
         onNewChat={() => setResetSignal((n) => n + 1)}
         onCollapse={() => setSidebarCollapsed(true)}
+        onSignOut={() => void handleSignOut()}
       />
       <ChatArea
         hasDocuments={documents.length > 0}

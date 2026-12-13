@@ -1,11 +1,13 @@
 import json
 import logging
 from collections.abc import AsyncIterator
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import AuthenticatedUser, get_current_user
 from app.config import get_settings
 from app.db import get_db
 from app.models import Document
@@ -27,8 +29,14 @@ NO_DOCS_MSG = "No indexed documents are available yet. Please upload a document 
 NO_MATCH_MSG = "I couldn't find relevant information in your uploaded documents to answer that question."
 
 
-async def _has_ready_documents(db: AsyncSession, document_ids: list | None) -> bool:
-    stmt = select(func.count(Document.id)).where(Document.status == "ready")
+async def _has_ready_documents(
+    db: AsyncSession, owner_id: UUID, document_ids: list | None
+) -> bool:
+    stmt = (
+        select(func.count(Document.id))
+        .where(Document.owner_id == owner_id)
+        .where(Document.status == "ready")
+    )
     if document_ids:
         stmt = stmt.where(Document.id.in_(document_ids))
     count = (await db.execute(stmt)).scalar_one()
@@ -39,15 +47,18 @@ async def _has_ready_documents(db: AsyncSession, document_ids: list | None) -> b
 async def ask_question(
     request: Request,
     body: ChatRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
-    _chat_limiter.check(get_client_ip(request))
+    _chat_limiter.check(f"{user.id}:{get_client_ip(request)}")
 
-    if not await _has_ready_documents(db, body.document_ids):
+    if not await _has_ready_documents(db, user.id, body.document_ids):
         return ChatResponse(answer=NO_DOCS_MSG, citations=[], grounded=False)
 
     try:
-        chunks = await retrieve_relevant_chunks(db, body.question, body.document_ids)
+        chunks = await retrieve_relevant_chunks(
+            db, body.question, owner_id=user.id, document_ids=body.document_ids
+        )
         if not chunks:
             return ChatResponse(answer=NO_MATCH_MSG, citations=[], grounded=False)
 
@@ -76,11 +87,12 @@ def _sse_event(event: str, data: dict) -> str:
 async def ask_question_stream(
     request: Request,
     body: ChatRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    _chat_limiter.check(get_client_ip(request))
+    _chat_limiter.check(f"{user.id}:{get_client_ip(request)}")
 
-    if not await _has_ready_documents(db, body.document_ids):
+    if not await _has_ready_documents(db, user.id, body.document_ids):
         async def _empty_stream() -> AsyncIterator[str]:
             yield _sse_event("citations", {"citations": []})
             yield _sse_event("token", {"token": NO_DOCS_MSG})
@@ -89,7 +101,9 @@ async def ask_question_stream(
         return StreamingResponse(_empty_stream(), media_type="text/event-stream")
 
     try:
-        chunks = await retrieve_relevant_chunks(db, body.question, body.document_ids)
+        chunks = await retrieve_relevant_chunks(
+            db, body.question, owner_id=user.id, document_ids=body.document_ids
+        )
     except ProviderConfigError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
