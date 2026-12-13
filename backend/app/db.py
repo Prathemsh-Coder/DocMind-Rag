@@ -63,6 +63,12 @@ async def init_db() -> None:
             text("ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_sha256_hash_key")
         )
         await conn.execute(
+            text("DROP INDEX IF EXISTS ix_documents_sha256_hash")
+        )
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_documents_sha256_hash ON documents (sha256_hash)")
+        )
+        await conn.execute(
             text(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_documents_owner_sha256
