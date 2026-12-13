@@ -9,7 +9,7 @@ from app.schemas import HealthOut
 router = APIRouter(prefix="/api", tags=["health"])
 
 
-@router.get("/health", response_model=HealthOut)
+@router.api_route("/health", methods=["GET", "HEAD"], response_model=HealthOut)
 async def health_check(db: AsyncSession = Depends(get_db)) -> HealthOut:
     settings = get_settings()
     db_ok = False
