@@ -98,4 +98,11 @@ async def init_db() -> None:
                 """
             )
         )
+        # Enable RLS with no public policies so Supabase PostgREST/anon key cannot read/write tables directly
+        await conn.execute(
+            text("ALTER TABLE documents ENABLE ROW LEVEL SECURITY")
+        )
+        await conn.execute(
+            text("ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY")
+        )
     logger.info("Database initialized with pgvector and hybrid search indexes.")
