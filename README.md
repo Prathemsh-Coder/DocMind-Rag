@@ -58,3 +58,18 @@ npm run dev
 ```
 
 Open `http://localhost:5173`.
+
+---
+
+## QA & API Testing
+
+- **Test Cases (20 Cases):** [TEST_CASES.md](docs/testing/TEST_CASES.md) — Normal, boundary (`10 MB`, `10 MB + 1B`, `0B`, `2000`/`2001` chars, quota `50`), invalid (renamed `.exe` as `.pdf`, binary `.txt`), and security (`401`, cross-user `404`, path traversal).
+- **Bug Report Log:** [BUG_REPORT.md](docs/testing/BUG_REPORT.md) — Production bugs discovered and fixed during deployment, with reproduction steps and screenshots.
+- **Postman Collection & Environment:**
+  - [DocMind-RAG.postman_collection.json](postman/DocMind-RAG.postman_collection.json)
+  - [DocMind-Production.postman_environment.json](postman/DocMind-Production.postman_environment.json)
+- **Automated Test Suite (`pytest`):**
+  ```bash
+  cd backend
+  pytest -v
+  ```
