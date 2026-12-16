@@ -72,6 +72,7 @@ class ChatResponse(BaseModel):
 
 class HealthOut(BaseModel):
     status: Literal["ok", "degraded"]
+    redis: Literal["connected", "disabled", "error"]
     database: Literal["connected", "error"]
     pgvector: bool
     llm_provider: str

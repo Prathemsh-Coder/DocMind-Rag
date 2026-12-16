@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import init_db
+from app.rate_limit import LeaseMiddleware, Limits, create_redis
 from app.services.embeddings import ProviderConfigError, UpstreamProviderError
 from app.routers import chat, documents, health
 
@@ -23,7 +24,14 @@ settings = get_settings()
 async def lifespan(_app: FastAPI):
     settings.validate_deployment()
     await init_db()
-    yield
+    redis = create_redis(settings.REDIS_URL)
+    _app.state.limits = Limits(settings, redis)
+    logger.info("AI limits: %s", "Redis" if redis is not None else "per process")
+    try:
+        yield
+    finally:
+        if redis is not None:
+            await redis.aclose()
 
 
 app = FastAPI(
@@ -32,6 +40,7 @@ app = FastAPI(
     description="Production-ready Document Q&A with PostgreSQL + pgvector hybrid search.",
     lifespan=lifespan,
 )
+app.state.limits = Limits(settings)
 
 
 @app.middleware("http")
@@ -42,6 +51,7 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
+app.add_middleware(LeaseMiddleware)
 # Register CORSMiddleware LAST so it is outermost and applies to error responses too
 app.add_middleware(
     CORSMiddleware,
@@ -49,6 +59,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["Retry-After", "X-Request-ID"],
 )
 
 

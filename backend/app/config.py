@@ -71,13 +71,23 @@ class Settings(BaseSettings):
 
     # Security & Rate Limiting
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
-    UPLOAD_RATE_LIMIT_PER_MIN: int = 10
-    CHAT_RATE_LIMIT_PER_MIN: int = 30
+    REDIS_URL: str = Field("", repr=False)
+    QUERY_CACHE_TTL_SECONDS: int = Field(3600, ge=0)
+    UPLOAD_RATE_LIMIT_PER_MIN: int = Field(10, gt=0)
+    CHAT_RATE_LIMIT_PER_MIN: int = Field(30, gt=0)
+    UPLOAD_IP_LIMIT_PER_MIN: int = Field(50, gt=0)
+    CHAT_IP_LIMIT_PER_MIN: int = Field(150, gt=0)
+    DAILY_CHAT_LIMIT: int = Field(200, gt=0)
+    DAILY_EMBEDDING_CHUNK_LIMIT: int = Field(5000, gt=0)
+    MAX_CONCURRENT_CHATS: int = Field(2, gt=0)
+    MAX_CONCURRENT_UPLOADS: int = Field(1, gt=0)
     ENVIRONMENT: Literal["development", "production"] = "development"
 
     RENDER: str = ""
 
     def validate_deployment(self) -> None:
+        if self.REDIS_URL and not self.REDIS_URL.startswith(("redis://", "rediss://")):
+            raise RuntimeError("REDIS_URL must use redis:// or rediss://")
         if not 0 <= self.CHUNK_OVERLAP < self.CHUNK_SIZE:
             raise RuntimeError("Require 0 <= CHUNK_OVERLAP < CHUNK_SIZE")
         if self.MAX_CONTEXT_CHARS < self.CHUNK_SIZE + self.CHUNK_OVERLAP:

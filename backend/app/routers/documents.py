@@ -11,7 +11,7 @@ from app.auth import AuthenticatedUser, get_current_user
 from app.config import get_settings
 from app.db import get_db
 from app.models import Document, DocumentChunk
-from app.rate_limit import SlidingWindowRateLimiter, get_client_ip
+from app.rate_limit import check_rate, reserve_ai
 from app.schemas import DocumentListOut, DocumentOut
 from app.services.chunker import chunk_pages
 from app.services.embeddings import UpstreamProviderError, embed_texts
@@ -19,11 +19,6 @@ from app.services.extractor import FileValidationError, extract_document, valida
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/documents", tags=["documents"])
-
-_settings = get_settings()
-_upload_limiter = SlidingWindowRateLimiter(
-    max_requests=_settings.UPLOAD_RATE_LIMIT_PER_MIN, window_seconds=60
-)
 
 
 async def _read_upload_with_limit(file: UploadFile, max_bytes: int) -> bytes:
@@ -75,7 +70,7 @@ async def upload_document(
     user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentOut:
-    _upload_limiter.check(f"{user.id}:{get_client_ip(request)}")
+    await check_rate(request, "upload", user.id)
     settings = get_settings()
 
     # Early reject via Content-Length if present
@@ -178,6 +173,7 @@ async def upload_document(
                 detail="Document produced 0 text chunks after processing.",
             )
 
+        await reserve_ai(request, "upload", user.id, cost=len(chunks))
         try:
             async with asyncio.timeout(1800):
                 embeddings = await embed_texts([c.content for c in chunks])

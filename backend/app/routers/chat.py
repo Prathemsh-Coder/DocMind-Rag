@@ -8,21 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthenticatedUser, get_current_user
-from app.config import get_settings
 from app.db import get_db
 from app.models import Document
-from app.rate_limit import SlidingWindowRateLimiter, get_client_ip
+from app.rate_limit import check_rate, reserve_ai
 from app.schemas import ChatRequest, ChatResponse
 from app.services.llm import build_messages, generate_answer, stream_answer
 from app.services.rag import retrieve_relevant_chunks, to_citations
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
-
-_settings = get_settings()
-_chat_limiter = SlidingWindowRateLimiter(
-    max_requests=_settings.CHAT_RATE_LIMIT_PER_MIN, window_seconds=60
-)
 
 NO_DOCS_MSG = "No indexed documents are available yet. Please upload a document first."
 NO_MATCH_MSG = "I couldn't find relevant information in your uploaded documents to answer that question."
@@ -50,13 +44,15 @@ async def ask_question(
     user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
-    _chat_limiter.check(f"{user.id}:{get_client_ip(request)}")
+    await check_rate(request, "chat", user.id)
 
     if not await _has_ready_documents(db, user.id, body.document_ids):
         return ChatResponse(answer=NO_DOCS_MSG, citations=[], grounded=False)
 
+    await reserve_ai(request, "chat", user.id)
     chunks = await retrieve_relevant_chunks(
-        db, body.question, owner_id=user.id, document_ids=body.document_ids
+        db, body.question, owner_id=user.id, document_ids=body.document_ids,
+        redis=request.app.state.limits.redis,
     )
     await db.rollback()  # No transaction during generation or streaming.
     if not chunks:
@@ -82,7 +78,7 @@ async def ask_question_stream(
     user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    _chat_limiter.check(f"{user.id}:{get_client_ip(request)}")
+    await check_rate(request, "chat", user.id)
 
     if not await _has_ready_documents(db, user.id, body.document_ids):
         async def _empty_stream() -> AsyncIterator[str]:
@@ -92,8 +88,10 @@ async def ask_question_stream(
 
         return StreamingResponse(_empty_stream(), media_type="text/event-stream")
 
+    await reserve_ai(request, "chat", user.id)
     chunks = await retrieve_relevant_chunks(
-        db, body.question, owner_id=user.id, document_ids=body.document_ids
+        db, body.question, owner_id=user.id, document_ids=body.document_ids,
+        redis=request.app.state.limits.redis,
     )
 
     await db.rollback()  # No transaction during generation or streaming.

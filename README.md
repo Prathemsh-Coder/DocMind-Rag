@@ -15,7 +15,22 @@ A full-stack Retrieval-Augmented Generation (RAG) application built with **FastA
 - **Hybrid Search (Vector + Keyword FTS + RRF)**: Combines `pgvector` HNSW cosine similarity with PostgreSQL `tsvector` full-text search via Reciprocal Rank Fusion so exact IDs, acronyms, and semantic queries all retrieve accurately.
 - **Retrieval context**: Each page is sliced at natural boundaries with up to `CHUNK_SIZE` new characters plus `CHUNK_OVERLAP` preceding characters. After ranking, one query fetches adjacent chunks, including across page breaks. Direct hits get priority under `MAX_CONTEXT_CHARS` (12,000 by default; raw source text only). Citations flag adjacent context separately.
 - **Grounding**: Chunks are marked as untrusted reference data. If neither vector nor full-text search returns a hit, generation is skipped. A grounded response indicates context was retrieved, not that every claim was verified.
-- **Rate Limiting & Retries**: Sliding-window per-IP rate limiting (`429` + `Retry-After`) on upload and chat endpoints, plus exponential-backoff retries on transient upstream LLM/embedding errors.
+- **Rate limiting**: Independent sliding windows for each user and IP; chat and streaming share counters. A rejected request returns `429` + `Retry-After`.
+
+## Shared limits and query cache
+
+For local Redis, run `docker compose up -d redis` and set `REDIS_URL=redis://127.0.0.1:6379/0` in the backend environment. For Render, set **REDIS_URL** as a backend secret using the provider's Redis TCP connection string (for example, `rediss://default:<password>@<host>:<port>` for Upstash, **not** an HTTPS REST endpoint). Use a dedicated instance per environment with Lua scripting enabled, enough memory and no eviction of quota keys. Do not put credentials in Vercel or Git.
+
+After restarting, check `GET /api/health`: `redis: connected` means PING succeeded. `disabled` means no URL: limits are process-local and reset on restart; vector caching is off. `error` means degraded service. If shared admission checks fail, new AI requests return a retryable 503 instead of silently bypassing quotas. A cache-only failure falls back to fresh embedding. Document listing and deletion do not require Redis.
+
+| Operation | Per user/min | Per IP/min | Per user/day (UTC) | Concurrent AI operations per user |
+| --- | ---: | ---: | ---: | ---: |
+| Chat (ask + stream) | 30 | 150 | 200 retrieval attempts | 2 |
+| Upload | 10 | 50 | 5,000 input chunks | 1 |
+
+See [.env.example](.env.example) for overrides. Minute limits apply to authenticated requests reaching the handler. Daily usage is charged immediately before retrieval or document embedding, including provider failures, not for duplicates or an empty workspace. These are workload limits, not a token or billing cap. The concurrent slot covers AI work through the response, including streaming; abandoned Redis slots expire after an hour. Use trusted proxy IPs in Uvicorn's `FORWARDED_ALLOW_IPS` so the ASGI client address reflects the end user. Do not trust arbitrary forwarded headers.
+
+Query vectors expire after `QUERY_CACHE_TTL_SECONDS` (default 3600; 0 disables caching). Keys hash the user, embedding provider, model, dimensions and exact question. Treat vectors as private data. No document text, answers or retrieval results are cached and every request still checks ownership. To run Redis integration tests, set `TEST_REDIS_URL` to a disposable loopback Redis URL and run the backend test suite. Tests use synthetic data and never flush Redis.
 
 ---
 

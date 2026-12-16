@@ -1,11 +1,52 @@
+import hashlib
+import json
+import logging
+import math
+import struct
 from uuid import UUID
+from redis.asyncio import Redis
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import Document, DocumentChunk
+from app.rate_limit import REDIS_ERRORS
 from app.schemas import CitationOut
 from app.services.embeddings import embed_texts
+
+logger = logging.getLogger(__name__)
+
+
+async def query_embedding(question: str, owner_id: UUID, redis: Redis | None) -> list[float]:
+    """Cache only the query vector. Retrieval still checks the current document scope."""
+    settings = get_settings()
+    ttl = settings.QUERY_CACHE_TTL_SECONDS
+    if redis is None or not ttl:
+        return (await embed_texts([question]))[0]
+
+    provider = settings.EMBEDDING_PROVIDER
+    model = getattr(settings, provider.upper() + "_EMBEDDING_MODEL")
+    dimensions = settings.EMBEDDING_DIMENSIONS
+    identity = json.dumps([str(owner_id), provider, model, dimensions, question])
+    key = "docmind:query:v1:" + hashlib.sha256(identity.encode()).hexdigest()
+    # pgvector stores float32 values. Never deserialize executable objects.
+    codec = struct.Struct(f"<{dimensions}f")
+    try:
+        cached = await redis.get(key)
+    except REDIS_ERRORS:
+        logger.warning("Query cache read unavailable")
+        return (await embed_texts([question]))[0]
+    if isinstance(cached, bytes) and len(cached) == codec.size:
+        values = codec.unpack(cached)
+        if any(values) and all(map(math.isfinite, values)):
+            return list(values)
+
+    [vector] = await embed_texts([question])
+    try:
+        await redis.set(key, codec.pack(*vector), ex=ttl)
+    except REDIS_ERRORS:
+        logger.warning("Query cache write unavailable")
+    return vector
 
 
 async def retrieve_relevant_chunks(
@@ -13,16 +54,17 @@ async def retrieve_relevant_chunks(
     question: str,
     owner_id: UUID,
     document_ids: list[UUID] | None = None,
+    redis: Redis | None = None,
 ) -> list[dict]:
     """Hybrid search combining pgvector cosine similarity and Postgres FTS via RRF."""
     settings = get_settings()
     top_k = settings.TOP_K_CHUNKS
     candidate_limit = top_k * 3
 
-    [query_embedding] = await embed_texts([question])
+    vector = await query_embedding(question, owner_id, redis)
 
     # 1. Vector similarity search
-    distance_expr = DocumentChunk.embedding.cosine_distance(query_embedding)
+    distance_expr = DocumentChunk.embedding.cosine_distance(vector)
     similarity_expr = (1.0 - distance_expr).label("similarity")
 
     vec_stmt = (
