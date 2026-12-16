@@ -1,5 +1,5 @@
 import { FormEvent, lazy, Suspense, useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, Compass, FileSearch, Menu, Moon, PanelLeftOpen, Plus, Sparkles, Sun, X } from "lucide-react";
+import { ArrowUp, Compass, FileSearch, Menu, Moon, PanelLeftOpen, Plus, Printer, Sparkles, Sun, X } from "lucide-react";
 import { ChatTurn, streamChat } from "../api/client";
 
 const AssistantAnswer = lazy(() => import("./AssistantAnswer"));
@@ -291,11 +291,13 @@ export function ChatArea({
         <>
           <section className="chat-scroll" aria-label="Conversation">
             <div className="chat-column">
+              <h1 className="print-only">DocMind · Conversation</h1>
               {turns.map((turn, idx) => (
                 <article
                   key={idx}
                   className={turn.role === "user" ? "msg-user" : "msg-assistant"}
                 >
+                  <strong className="print-only">{turn.role === "user" ? "You" : "DocMind"}</strong>
                   {turn.role === "user" ? turn.content : (
                     <Suspense fallback="Thinking...">
                       <AssistantAnswer
@@ -311,6 +313,17 @@ export function ChatArea({
                 <div role="alert" className="status-banner error">
                   {error}
                 </div>
+              )}
+              {!streaming && turns.some((turn) => turn.role === "assistant" && turn.content) && (
+                <button
+                  type="button"
+                  className="print-chat"
+                  title="Print the entire conversation or choose Save as PDF in the print dialog"
+                  onClick={() => window.print()}
+                >
+                  <Printer size={16} aria-hidden="true" />
+                  Print / Save PDF
+                </button>
               )}
               <div ref={bottomRef} />
             </div>

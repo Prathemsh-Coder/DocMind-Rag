@@ -468,6 +468,25 @@ dialog::backdrop {
 }
 
 /* Messages */
+.print-only { display: none; }
+
+.print-chat {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.5rem 0.95rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--sidebar-bg);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.print-chat:hover { background: var(--surface-hover); }
+
 .msg-user {
   align-self: flex-end;
   max-width: 78%;
@@ -958,4 +977,60 @@ dialog::backdrop {
   .composer-footnote { display: none; }
   .composer-input { height: 44px; }
   .chat-scroll { padding-block: 0.5rem; }
+}
+
+/* Print the transcript in normal document flow, not just the visible scroll area. */
+@media print {
+  @page { margin: 17mm 16mm; }
+
+  :root[data-theme], :root {
+    color-scheme: light;
+    --bg: white;
+    --text: #191919;
+    --text-muted: #474747;
+    --surface: #f3f3f3;
+    --border: #ccc;
+    --sidebar-bg: white;
+  }
+
+  .sidebar, .mobile-drawer, .chat-topbar, .composer-dock, .mobile-notice,
+  .chat-column > .status-banner, .print-chat, .source-excerpts, .source-pages,
+  .answer-sources svg, .answer-sources summary::marker { display: none; }
+
+  html, body, #root, .app-shell, .chat-main, .chat-scroll, .chat-column {
+    display: block;
+    height: auto;
+    max-height: none;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    font-size: 11pt;
+  }
+
+  .print-only { display: block; }
+  h1.print-only { margin: 0 0 6mm; font-size: 18pt; }
+  .msg-user, .msg-assistant {
+    margin: 0 0 5mm;
+    padding: 0;
+    max-width: none;
+    background: none;
+    border-radius: 0;
+    overflow-wrap: anywhere;
+    orphans: 3;
+    widows: 3;
+  }
+  .msg-user { padding-top: 4mm; border-top: 1px solid var(--border); }
+  article > .print-only { font-size: 10pt; color: #914326; margin-bottom: 1mm; }
+  .chat-column :is(h1,h2,h3,h4,h5,h6), article > .print-only,
+  .answer-sources > strong { break-after: avoid; }
+  .answer-body pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+  .answer-body table { display: table; width: 100%; table-layout: fixed; overflow: visible; }
+  .answer-body :is(th, td) { min-width: 0; padding: 0.35em; }
+  .answer-body tr, .answer-sources details { break-inside: avoid; }
+  .answer-sources { display: block; margin-top: 3mm; font-size: 9pt; }
+  .answer-sources details { border: none; margin: 1mm 0; }
+  .answer-sources summary { display: block; padding: 0; min-height: 0; }
+  .answer-sources .source-name { white-space: normal; overflow-wrap: anywhere; }
 }

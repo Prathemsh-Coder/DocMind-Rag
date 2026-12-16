@@ -51,6 +51,11 @@ function AnswerSources({ citations }: { citations: Citation[] }) {
             <summary>
               <FileText size={16} aria-hidden="true" />
               <span className="source-name" title={filename}>{filename}</span>
+              <span className="print-only">
+                {sorted.map(([page, indices]) => (
+                  `${page === null ? "Excerpts" : `p. ${page}`} [${indices.map(i => i + 1).join(", ")}]`
+                )).join(" · ")}
+              </span>
               {numbers.length > 0 && (
                 <span className="source-pages">
                   {numbers.length > 4 ? `${numbers.length} pages` : `${numbers.length === 1 ? "p." : "pp."} ${numbers.join(", ")}`}
