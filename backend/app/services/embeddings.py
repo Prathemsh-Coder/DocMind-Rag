@@ -15,7 +15,7 @@ class UpstreamProviderError(RuntimeError):
     """Raised when an upstream embedding/LLM API fails after retries."""
 
 
-class _RetryableHTTPError(Exception):
+class _RetryableHTTPError(UpstreamProviderError):
     pass
 
 
@@ -37,9 +37,9 @@ async def _post_with_retry(
 ) -> dict:
     resp = await client.post(url, headers=headers, json=json_body)
     if _is_retryable_status(resp.status_code):
-        raise _RetryableHTTPError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+        raise _RetryableHTTPError(f"HTTP {resp.status_code}")
     if resp.status_code >= 400:
-        raise UpstreamProviderError(f"Embedding API error {resp.status_code}: {resp.text[:400]}")
+        raise UpstreamProviderError(f"Embedding API error {resp.status_code}")
     return resp.json()
 
 
@@ -88,12 +88,12 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
                 model_name = settings.GEMINI_EMBEDDING_MODEL
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{model_name}:batchEmbedContents?key={settings.GEMINI_API_KEY}"
+                    f"{model_name}:batchEmbedContents"
                 )
                 data = await _post_with_retry(
                     client,
                     url,
-                    headers={"Content-Type": "application/json"},
+                    headers={"x-goog-api-key": settings.GEMINI_API_KEY},
                     json_body={
                         "requests": [
                             {

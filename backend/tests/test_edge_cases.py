@@ -19,6 +19,7 @@ USER_B = AuthenticatedUser(
 
 def _mock_db(doc_count: int = 0, scalar_one_or_none=None):
     session = AsyncMock()
+    session.add = MagicMock()
     scalar_result = MagicMock()
     scalar_result.scalar_one_or_none.return_value = scalar_one_or_none
     scalar_result.scalar_one.return_value = doc_count

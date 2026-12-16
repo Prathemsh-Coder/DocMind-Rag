@@ -1,10 +1,26 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _https_origin(value: str) -> bool:
+    try:
+        url = urlsplit(value)
+        # Accessing port rejects non-numeric and out-of-range values.
+        return bool(
+            url.scheme == "https" and url.hostname and url.port != 0
+            and url.username is None and not (url.path or url.query or url.fragment)
+            and "*" not in value and not any(c.isspace() for c in value)
+        )
+    except ValueError:
+        return False
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
+        hide_input_in_errors=True,
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
         extra="ignore",
@@ -48,7 +64,8 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 150
 
     # Retrieval
-    TOP_K_CHUNKS: int = 6
+    TOP_K_CHUNKS: int = Field(6, ge=1, le=50)
+    MAX_CONTEXT_CHARS: int = Field(12000, gt=0)
     MIN_SIMILARITY_SCORE: float = 0.25
     MAX_QUESTION_CHARS: int = 2000
 
@@ -57,6 +74,32 @@ class Settings(BaseSettings):
     UPLOAD_RATE_LIMIT_PER_MIN: int = 10
     CHAT_RATE_LIMIT_PER_MIN: int = 30
     ENVIRONMENT: Literal["development", "production"] = "development"
+
+    RENDER: str = ""
+
+    def validate_deployment(self) -> None:
+        if not 0 <= self.CHUNK_OVERLAP < self.CHUNK_SIZE:
+            raise RuntimeError("Require 0 <= CHUNK_OVERLAP < CHUNK_SIZE")
+        if self.MAX_CONTEXT_CHARS < self.CHUNK_SIZE + self.CHUNK_OVERLAP:
+            raise RuntimeError("MAX_CONTEXT_CHARS must fit at least one chunk")
+        if self.ENVIRONMENT != "production" and self.RENDER.lower() != "true":
+            return
+        required = {"SUPABASE_ANON_KEY": self.SUPABASE_ANON_KEY}
+        for provider in {self.LLM_PROVIDER, self.EMBEDDING_PROVIDER} - {"ollama"}:
+            name = provider.upper() + "_API_KEY"
+            required[name] = getattr(self, name)
+        invalid = [
+            key for key, value in required.items()
+            if not value.strip() or value.startswith(("your-", "gsk_your-", "sk-your-", "AIza-your-"))
+        ]
+        if not _https_origin(self.SUPABASE_URL.rstrip("/")) or "your-project-ref" in self.SUPABASE_URL:
+            invalid.append("SUPABASE_URL")
+        if not self.DATABASE_URL or self.DATABASE_URL == Settings.model_fields["DATABASE_URL"].default:
+            invalid.append("DATABASE_URL")
+        if not self.cors_origins or not all(map(_https_origin, self.cors_origins)):
+            invalid.append("ALLOWED_ORIGINS")
+        if invalid:
+            raise RuntimeError("Invalid production settings: " + ", ".join(invalid))
 
     @property
     def max_file_size_bytes(self) -> int:

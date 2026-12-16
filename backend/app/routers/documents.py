@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import logging
+from datetime import timedelta
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthenticatedUser, get_current_user
@@ -12,8 +14,8 @@ from app.models import Document, DocumentChunk
 from app.rate_limit import SlidingWindowRateLimiter, get_client_ip
 from app.schemas import DocumentListOut, DocumentOut
 from app.services.chunker import chunk_pages
-from app.services.embeddings import ProviderConfigError, UpstreamProviderError, embed_texts
-from app.services.extractor import FileValidationError, extract_document
+from app.services.embeddings import UpstreamProviderError, embed_texts
+from app.services.extractor import FileValidationError, extract_document, validate_upload
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/documents", tags=["documents"])
@@ -89,6 +91,22 @@ async def upload_document(
     raw_bytes = await _read_upload_with_limit(file, settings.max_file_size_bytes)
     sha256_hash = hashlib.sha256(raw_bytes).hexdigest()
 
+    try:
+        filename, content_type = validate_upload(file.filename, raw_bytes)
+    except FileValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    # Serialize ONLY the short quota/reservation transaction across workers.
+    # A transaction-level advisory lock also works through a transaction pooler.
+    lock_key = int.from_bytes(user.id.bytes[:8], "big", signed=True)
+    await db.execute(select(func.pg_advisory_xact_lock(lock_key)))
+    # Reclaim reservations left by a crashed process, well after the AI timeout.
+    await db.execute(delete(Document).where(
+        Document.owner_id == user.id,
+        Document.status == "processing",
+        Document.created_at < func.now() - timedelta(hours=1),
+    ).execution_options(synchronize_session=False))
+
     # Per-user deduplication check
     existing = (
         await db.execute(
@@ -103,9 +121,10 @@ async def upload_document(
             out = DocumentOut.model_validate(existing)
             out.deduplicated = True
             return out
-        # Clean up previous failed/stuck attempt before retrying
+        if existing.status == "processing":
+            raise HTTPException(status_code=409, detail="This document is already being indexed.")
         await db.delete(existing)
-        await db.commit()
+        await db.flush()
 
     # Per-user document quota check
     doc_count = (
@@ -119,74 +138,81 @@ async def upload_document(
             detail=f"Document limit reached ({settings.MAX_DOCUMENTS}). Delete an existing document before uploading another.",
         )
 
-    # Validate file type, magic bytes, and extract text
-    try:
-        extracted = extract_document(
-            raw_filename=file.filename,
-            data=raw_bytes,
-            max_extracted_chars=settings.MAX_EXTRACTED_CHARS,
-        )
-    except FileValidationError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-
-    chunks = chunk_pages(
-        extracted.pages,
-        chunk_size=settings.CHUNK_SIZE,
-        chunk_overlap=settings.CHUNK_OVERLAP,
-    )
-    if not chunks:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Document produced 0 text chunks after processing.",
-        )
-
-    # Generate embeddings before writing chunks
-    try:
-        embeddings = await embed_texts([c.content for c in chunks])
-    except ProviderConfigError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    except UpstreamProviderError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
-
     doc = Document(
         owner_id=user.id,
-        filename=extracted.filename,
-        content_type=extracted.content_type,
+        filename=filename,
+        content_type=content_type,
         file_size_bytes=len(raw_bytes),
         sha256_hash=sha256_hash,
-        status="ready",
-        page_count=extracted.page_count,
-        chunk_count=len(chunks),
+        status="processing",
+        chunk_count=0,
     )
     db.add(doc)
-    await db.flush()
-
-    db.add_all(
-        [
-            DocumentChunk(
-                document_id=doc.id,
-                chunk_index=c.chunk_index,
-                page_number=c.page_number,
-                content=c.content,
-                char_count=c.char_count,
-                embedding=vec,
-            )
-            for c, vec in zip(chunks, embeddings, strict=True)
-        ]
-    )
     await db.commit()
-    await db.refresh(doc)
-
-    logger.info(
-        "Indexed document '%s' (%d bytes, %d chunks).",
-        doc.filename,
-        doc.file_size_bytes,
-        doc.chunk_count,
+    doc_id = doc.id  # Session uses expire_on_commit=False.
+    reservation = (
+        Document.id == doc_id,
+        Document.owner_id == user.id,
+        Document.status == "processing",
     )
+    try:
+        # Neither parsing nor embedding holds a lock or a database connection.
+        try:
+            extracted = await asyncio.to_thread(
+                extract_document,
+                raw_filename=file.filename,
+                data=raw_bytes,
+                max_extracted_chars=settings.MAX_EXTRACTED_CHARS,
+            )
+        except FileValidationError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        chunks = chunk_pages(
+            extracted.pages,
+            chunk_size=settings.CHUNK_SIZE,
+            chunk_overlap=settings.CHUNK_OVERLAP,
+        )
+        if not chunks:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Document produced 0 text chunks after processing.",
+            )
+
+        try:
+            async with asyncio.timeout(1800):
+                embeddings = await embed_texts([c.content for c in chunks])
+        except TimeoutError as exc:
+            raise UpstreamProviderError("Indexing timed out") from exc
+
+        doc = (await db.execute(
+            select(Document).where(*reservation).with_for_update()
+        )).scalar_one_or_none()
+        if doc is None:
+            raise HTTPException(status_code=409, detail="Indexing was cancelled.")
+        doc.status = "ready"
+        doc.page_count = extracted.page_count
+        doc.chunk_count = len(chunks)
+        db.add_all(
+            [
+                DocumentChunk(
+                    document_id=doc.id,
+                    chunk_index=c.chunk_index,
+                    page_number=c.page_number,
+                    content=c.content,
+                    char_count=c.char_count,
+                    embedding=vec,
+                )
+                for c, vec in zip(chunks, embeddings, strict=True)
+            ]
+        )
+        await db.commit()
+    except (Exception, asyncio.CancelledError):
+        await db.rollback()
+        await db.execute(delete(Document).where(*reservation).execution_options(synchronize_session=False))
+        await db.commit()
+        raise
+
+    logger.info("Indexed document %s (%d chunks).", doc_id, doc.chunk_count)
     return DocumentOut.model_validate(doc)
 
 

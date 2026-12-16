@@ -27,6 +27,7 @@ export interface Citation {
   chunk_index: number;
   score: number;
   snippet: string;
+  adjacent?: boolean;
 }
 
 export interface ChatTurn {

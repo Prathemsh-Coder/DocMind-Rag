@@ -156,6 +156,7 @@ export function DocumentSidebar({
                 type="checkbox"
                 className="doc-checkbox"
                 checked={selected}
+                disabled={doc.status !== "ready"}
                 onChange={() => onToggleSelect(doc.id)}
                 aria-label={`Scope search to ${doc.filename}`}
               />
@@ -165,7 +166,7 @@ export function DocumentSidebar({
                   {doc.filename}
                 </span>
                 <span className="doc-sub">
-                  {formatBytes(doc.file_size_bytes)} · {doc.chunk_count} chunks
+                  {formatBytes(doc.file_size_bytes)} · {doc.status === "processing" ? "Indexing..." : doc.status === "failed" ? "Failed" : `${doc.chunk_count} chunks`}
                   {doc.page_count ? ` · ${doc.page_count}p` : ""}
                 </span>
               </label>

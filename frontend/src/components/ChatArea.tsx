@@ -282,7 +282,8 @@ export function ChatArea({
                       {turn.citations.map((c, cIdx) => (
                         <span key={cIdx} className="citation-chip" title={c.snippet}>
                           {c.filename}
-                          {c.page_number ? ` · p.${c.page_number}` : ""} ({Math.round(c.score * 100)}%)
+                          {c.page_number ? ` · p.${c.page_number}` : ""}
+                          {c.adjacent ? " (adjacent context)" : ` (${Math.round(c.score * 100)}%)`}
                         </span>
                       ))}
                     </div>

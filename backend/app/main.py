@@ -1,12 +1,14 @@
 from contextlib import asynccontextmanager
 import logging
 import uuid
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import init_db
+from app.services.embeddings import ProviderConfigError, UpstreamProviderError
 from app.routers import chat, documents, health
 
 logging.basicConfig(
@@ -19,6 +21,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings.validate_deployment()
     await init_db()
     yield
 
@@ -49,11 +52,19 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(ProviderConfigError)
+@app.exception_handler(UpstreamProviderError)
+@app.exception_handler(httpx.RequestError)
+async def provider_failure(request: Request, exc: Exception):
+    logger.warning("Provider failure on %s: %s", request.url.path, type(exc).__name__)
+    code = 503 if isinstance(exc, ProviderConfigError) else 502
+    return JSONResponse(status_code=code, content={"detail": "AI service unavailable. Try again later."})
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
-    detail = str(exc) if settings.ENVIRONMENT == "development" else "Internal server error."
-    return JSONResponse(status_code=500, content={"detail": detail})
+    logger.error("Unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
 
 app.include_router(health.router)

@@ -1,5 +1,5 @@
 from uuid import UUID
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -106,7 +106,63 @@ async def retrieve_relevant_chunks(
             }
 
     ranked = sorted(fused.values(), key=lambda x: x["rrf_score"], reverse=True)
-    return ranked[:top_k]
+    seeds = ranked[:top_k]
+    if not seeds:
+        return []
+
+    # The compound index supports one lookup for all adjacent positions.
+    positions = {(hit["document_id"], hit["chunk_index"]) for hit in seeds}
+    wanted = {
+        (doc_id, index + offset)
+        for doc_id, index in positions
+        for offset in (-1, 1)
+        if index + offset >= 0
+    } - positions
+    neighbors = {}
+    if wanted:
+        stmt = (
+            select(
+                DocumentChunk.id, DocumentChunk.document_id, Document.filename,
+                DocumentChunk.page_number, DocumentChunk.chunk_index,
+                DocumentChunk.content, similarity_expr,
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(Document.owner_id == owner_id, Document.status == "ready")
+            .where(tuple_(DocumentChunk.document_id, DocumentChunk.chunk_index).in_(wanted))
+        )
+        neighbors = {
+            (row.document_id, row.chunk_index): dict(row._mapping, adjacent=True)
+            for row in (await db.execute(stmt)).all()
+        }
+    return _assemble_context(seeds, neighbors, settings.MAX_CONTEXT_CHARS)
+
+
+def _assemble_context(seeds: list[dict], neighbors: dict, budget: int) -> list[dict]:
+    """Reserve space for direct matches first, then expand in rank order."""
+    selected = {}
+    for hit in seeds:
+        if len(hit["content"]) <= budget:
+            selected[hit["document_id"], hit["chunk_index"]] = hit
+            budget -= len(hit["content"])
+    for doc_id, index in list(selected):
+        for key in ((doc_id, index - 1), (doc_id, index + 1)):
+            neighbor = neighbors.get(key)
+            if key not in selected and neighbor and len(neighbor["content"]) <= budget:
+                selected[key] = neighbor
+                budget -= len(neighbor["content"])
+
+    # Keep contiguous runs together in reading order, best-ranked run first.
+    result = []
+    for hit in seeds:
+        doc_id, index = hit["document_id"], hit["chunk_index"]
+        if (doc_id, index) not in selected:
+            continue
+        while (doc_id, index - 1) in selected:
+            index -= 1
+        while (doc_id, index) in selected:
+            result.append(selected.pop((doc_id, index)))
+            index += 1
+    return result
 
 
 def to_citations(chunks: list[dict]) -> list[CitationOut]:
@@ -117,6 +173,7 @@ def to_citations(chunks: list[dict]) -> list[CitationOut]:
             page_number=c["page_number"],
             chunk_index=c["chunk_index"],
             score=round(c["similarity"], 3),
+            adjacent=c.get("adjacent", False),
             snippet=c["content"][:220] + ("..." if len(c["content"]) > 220 else ""),
         )
         for c in chunks

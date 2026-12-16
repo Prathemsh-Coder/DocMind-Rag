@@ -8,7 +8,7 @@ from app.schemas import ChatMessage
 from app.services.embeddings import ProviderConfigError, UpstreamProviderError
 
 
-class _RetryableLLMError(Exception):
+class _RetryableLLMError(UpstreamProviderError):
     pass
 
 
@@ -92,7 +92,7 @@ async def generate_answer(messages: list[dict[str, str]]) -> str:
             if resp.status_code in {429, 500, 502, 503, 504}:
                 raise _RetryableLLMError(f"HTTP {resp.status_code}")
             if resp.status_code >= 400:
-                raise UpstreamProviderError(f"LLM API error {resp.status_code}: {resp.text[:400]}")
+                raise UpstreamProviderError(f"LLM API error {resp.status_code}")
             return resp.json()["choices"][0]["message"]["content"]
 
         if provider == "ollama":
@@ -109,7 +109,7 @@ async def generate_answer(messages: list[dict[str, str]]) -> str:
             if resp.status_code in {429, 500, 502, 503, 504}:
                 raise _RetryableLLMError(f"HTTP {resp.status_code}")
             if resp.status_code >= 400:
-                raise UpstreamProviderError(f"Ollama error {resp.status_code}: {resp.text[:400]}")
+                raise UpstreamProviderError(f"Ollama error {resp.status_code}")
             return resp.json()["message"]["content"]
 
         raise ProviderConfigError(f"Unknown LLM_PROVIDER: {provider}")
@@ -153,9 +153,8 @@ async def stream_answer(messages: list[dict[str, str]]) -> AsyncIterator[str]:
                 },
             ) as resp:
                 if resp.status_code >= 400:
-                    body = await resp.aread()
                     raise UpstreamProviderError(
-                        f"LLM API error {resp.status_code}: {body.decode(errors='ignore')[:400]}"
+                        f"LLM API error {resp.status_code}"
                     )
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
@@ -181,9 +180,8 @@ async def stream_answer(messages: list[dict[str, str]]) -> AsyncIterator[str]:
                 },
             ) as resp:
                 if resp.status_code >= 400:
-                    body = await resp.aread()
                     raise UpstreamProviderError(
-                        f"Ollama error {resp.status_code}: {body.decode(errors='ignore')[:400]}"
+                        f"Ollama error {resp.status_code}"
                     )
                 async for line in resp.aiter_lines():
                     if not line.strip():

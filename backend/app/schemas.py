@@ -35,6 +35,8 @@ class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     document_ids: list[UUID] | None = Field(
         default=None,
+        min_length=1,
+        max_length=100,
         description="Optional list of document IDs to scope retrieval. None searches all ready documents.",
     )
     history: list[ChatMessage] = Field(
@@ -59,6 +61,7 @@ class CitationOut(BaseModel):
     chunk_index: int
     score: float
     snippet: str
+    adjacent: bool = False
 
 
 class ChatResponse(BaseModel):

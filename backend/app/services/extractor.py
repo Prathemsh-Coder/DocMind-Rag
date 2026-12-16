@@ -81,12 +81,8 @@ def _decode_text(data: bytes) -> str:
     raise FileValidationError("Unable to decode text file with supported encodings.")
 
 
-def extract_document(
-    raw_filename: str | None,
-    data: bytes,
-    max_extracted_chars: int = 500_000,
-) -> ExtractedDocument:
-    """Validate and extract text pages from an uploaded document."""
+def validate_upload(raw_filename: str | None, data: bytes) -> tuple[str, str]:
+    """Check inexpensive format constraints before reserving indexing capacity."""
     if not data:
         raise FileValidationError("Uploaded file is empty (0 bytes).", status_code=400)
 
@@ -101,7 +97,17 @@ def extract_document(
         )
 
     validate_magic_bytes(ext, data)
-    content_type = EXTENSION_TO_MIME[ext]
+    return filename, EXTENSION_TO_MIME[ext]
+
+
+def extract_document(
+    raw_filename: str | None,
+    data: bytes,
+    max_extracted_chars: int = 500_000,
+) -> ExtractedDocument:
+    """Validate and extract text pages from an uploaded document."""
+    filename, content_type = validate_upload(raw_filename, data)
+    ext = Path(filename).suffix.lower()
 
     pages: list[tuple[int | None, str]] = []
     page_count: int | None = None

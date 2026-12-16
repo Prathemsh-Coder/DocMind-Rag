@@ -18,13 +18,6 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!supabase);
 
-  const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  const [maxDocuments, setMaxDocuments] = useState(50);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [banner, setBanner] = useState<{ kind: "error" | "success"; text: string } | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [resetSignal, setResetSignal] = useState(0);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     const saved = localStorage.getItem("docmind-theme");
     return saved === "dark" ? "dark" : "light";
@@ -43,17 +36,52 @@ export function App() {
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
-      if (!nextSession) {
-        setDocuments([]);
-        setSelectedIds([]);
-        setBanner(null);
-      }
     });
     return () => listener.subscription.unsubscribe();
   }, []);
 
+  if (!authReady) {
+    return (
+      <div className="auth-shell">
+        <p style={{ color: "var(--text-muted)" }}>Loading...</p>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+      />
+    );
+  }
+
+  return (
+    <Workspace
+      key={session.user.id}
+      session={session}
+      theme={theme}
+      onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+    />
+  );
+}
+
+// Remount on account changes so chat history and in-flight requests stay user-scoped.
+function Workspace({ session, theme, onToggleTheme }: {
+  session: Session;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
+}) {
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [maxDocuments, setMaxDocuments] = useState(50);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [banner, setBanner] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [resetSignal, setResetSignal] = useState(0);
+
   const loadDocuments = useCallback(async () => {
-    if (!session) return;
     try {
       const data = await fetchDocuments();
       setDocuments(data.documents);
@@ -61,11 +89,17 @@ export function App() {
     } catch {
       // Backend may still be waking up
     }
-  }, [session]);
+  }, []);
 
   useEffect(() => {
-    if (session) void loadDocuments();
-  }, [session, loadDocuments]);
+    void loadDocuments();
+  }, [loadDocuments]);
+
+  useEffect(() => {
+    if (!documents.some((doc) => doc.status === "processing")) return;
+    const timer = setInterval(() => void loadDocuments(), 5000);
+    return () => clearInterval(timer);
+  }, [documents, loadDocuments]);
 
   async function handleUpload(file: File) {
     setBanner(null);
@@ -130,23 +164,6 @@ export function App() {
     if (supabase) await supabase.auth.signOut();
   }
 
-  if (!authReady) {
-    return (
-      <div className="auth-shell">
-        <p style={{ color: "var(--text-muted)" }}>Loading...</p>
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <AuthScreen
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-      />
-    );
-  }
-
   return (
     <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <DocumentSidebar
@@ -164,13 +181,13 @@ export function App() {
         onSignOut={() => void handleSignOut()}
       />
       <ChatArea
-        hasDocuments={documents.length > 0}
+        hasDocuments={documents.some((doc) => doc.status === "ready")}
         selectedDocIds={selectedIds}
         uploading={uploading}
         sidebarCollapsed={sidebarCollapsed}
         resetSignal={resetSignal}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+        onToggleTheme={onToggleTheme}
         onExpandSidebar={() => setSidebarCollapsed(false)}
         onUpload={handleUpload}
       />

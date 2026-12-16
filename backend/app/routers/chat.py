@@ -2,9 +2,9 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthenticatedUser, get_current_user
@@ -13,7 +13,6 @@ from app.db import get_db
 from app.models import Document
 from app.rate_limit import SlidingWindowRateLimiter, get_client_ip
 from app.schemas import ChatRequest, ChatResponse
-from app.services.embeddings import ProviderConfigError, UpstreamProviderError
 from app.services.llm import build_messages, generate_answer, stream_answer
 from app.services.rag import retrieve_relevant_chunks, to_citations
 
@@ -33,14 +32,15 @@ async def _has_ready_documents(
     db: AsyncSession, owner_id: UUID, document_ids: list | None
 ) -> bool:
     stmt = (
-        select(func.count(Document.id))
+        select(Document.id)
         .where(Document.owner_id == owner_id)
         .where(Document.status == "ready")
     )
     if document_ids:
         stmt = stmt.where(Document.id.in_(document_ids))
-    count = (await db.execute(stmt)).scalar_one()
-    return count > 0
+    exists = (await db.execute(select(stmt.exists()))).scalar_one()
+    await db.rollback()  # Release the connection before embedding the question.
+    return bool(exists)
 
 
 @router.post("/ask", response_model=ChatResponse)
@@ -55,28 +55,20 @@ async def ask_question(
     if not await _has_ready_documents(db, user.id, body.document_ids):
         return ChatResponse(answer=NO_DOCS_MSG, citations=[], grounded=False)
 
-    try:
-        chunks = await retrieve_relevant_chunks(
-            db, body.question, owner_id=user.id, document_ids=body.document_ids
-        )
-        if not chunks:
-            return ChatResponse(answer=NO_MATCH_MSG, citations=[], grounded=False)
+    chunks = await retrieve_relevant_chunks(
+        db, body.question, owner_id=user.id, document_ids=body.document_ids
+    )
+    await db.rollback()  # No transaction during generation or streaming.
+    if not chunks:
+        return ChatResponse(answer=NO_MATCH_MSG, citations=[], grounded=False)
 
-        messages = build_messages(body.question, chunks, body.history)
-        answer = await generate_answer(messages)
-        return ChatResponse(
-            answer=answer,
-            citations=to_citations(chunks),
-            grounded=True,
-        )
-    except ProviderConfigError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    except UpstreamProviderError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
+    messages = build_messages(body.question, chunks, body.history)
+    answer = await generate_answer(messages)
+    return ChatResponse(
+        answer=answer,
+        citations=to_citations(chunks),
+        grounded=True,
+    )
 
 
 def _sse_event(event: str, data: dict) -> str:
@@ -100,19 +92,11 @@ async def ask_question_stream(
 
         return StreamingResponse(_empty_stream(), media_type="text/event-stream")
 
-    try:
-        chunks = await retrieve_relevant_chunks(
-            db, body.question, owner_id=user.id, document_ids=body.document_ids
-        )
-    except ProviderConfigError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    except UpstreamProviderError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
+    chunks = await retrieve_relevant_chunks(
+        db, body.question, owner_id=user.id, document_ids=body.document_ids
+    )
 
+    await db.rollback()  # No transaction during generation or streaming.
     if not chunks:
         async def _no_match_stream() -> AsyncIterator[str]:
             yield _sse_event("citations", {"citations": []})
@@ -133,11 +117,9 @@ async def ask_question_stream(
                     return
                 yield _sse_event("token", {"token": token})
             yield _sse_event("done", {"grounded": True})
-        except (ProviderConfigError, UpstreamProviderError) as exc:
-            yield _sse_event("error", {"detail": str(exc)})
         except Exception as exc:
-            logger.exception("Unexpected streaming error: %s", exc)
-            yield _sse_event("error", {"detail": "An unexpected error occurred while generating the answer."})
+            logger.warning("Stream failed: %s", type(exc).__name__)
+            yield _sse_event("error", {"detail": "AI service unavailable. Try again later."})
 
     return StreamingResponse(
         _event_generator(),
