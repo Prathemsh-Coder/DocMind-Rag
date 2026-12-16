@@ -483,25 +483,72 @@ dialog::backdrop {
   align-self: flex-start;
   width: 100%;
   color: var(--text);
-  white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-.citations-wrap {
-  margin-top: 0.75rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
+.answer-body { line-height: 1.65; }
+.answer-body :is(h1,h2,h3,h4,h5,h6) { line-height: 1.3; margin: 1.3em 0 0.5em; font-size: 1.06em; }
+.answer-body h1 { font-size: 1.4em; }
+.answer-body h2 { font-size: 1.22em; }
+.answer-body p { margin: 0.75em 0; }
+.answer-body :is(ol,ul) { margin: 0.5em 0; padding-left: 1.5em; }
+.answer-body li + li { margin-top: 0.35em; }
+.answer-body > :first-child { margin-top: 0; }
+.answer-body > :last-child { margin-bottom: 0; }
+.answer-body a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.answer-body blockquote { margin: 1em 0; border-left: 3px solid var(--accent); padding-left: 1em; }
+.answer-body code { font-size: 0.9em; background: var(--surface); border-radius: 4px; padding: 0.12em 0.3em; }
+.answer-body pre { overflow-x: auto; padding: 1em; background: var(--surface); border-radius: 12px; }
+.answer-body pre code { padding: 0; }
+.answer-body table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.93em; }
+.answer-body :is(td,th) { border: 1px solid var(--border); padding: 0.5em 0.75em; min-width: 7em; }
+.answer-body th { background: var(--surface); }
 
-.citation-chip {
-  font-size: 0.74rem;
-  padding: 0.22rem 0.6rem;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+.answer-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45rem;
+  margin-top: 1.15rem;
+  font-size: 0.82rem;
   color: var(--text-muted);
 }
+
+.answer-sources details {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--sidebar-bg);
+  min-width: 0;
+}
+
+.answer-sources summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 0.55rem;
+  padding: 0.55rem 0.8rem;
+  min-height: 44px;
+  border-radius: inherit;
+  list-style: none;
+}
+
+.answer-sources summary::-webkit-details-marker { display: none; }
+.answer-sources summary:hover { background: var(--surface); }
+.answer-sources svg, .source-pages { flex: none; }
+.source-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+.answer-sources details[open] .source-name { white-space: normal; }
+.answer-sources details[open] .source-chevron { transform: rotate(180deg); }
+.source-excerpts { border-top: 1px solid var(--border); padding: 0.85rem; color: var(--text); }
+.source-excerpts p { margin: 0.25rem 0 0.75rem; }
+.source-excerpts b { color: var(--text-muted); font-weight: 500; }
+.source-excerpts > :last-child p:last-child { margin-bottom: 0; }
 
 /* Claude-style 2-row Rounded Composer Card */
 .composer-dock {
@@ -875,7 +922,7 @@ dialog::backdrop {
   .suggestion-btn svg { flex: none; }
   .chat-column { gap: 1.15rem; }
   .msg-user { max-width: 90%; padding: 0.6rem 0.9rem; }
-  .citation-chip, .status-banner, dialog p { max-width: 100%; overflow-wrap: anywhere; }
+  .status-banner, dialog p { max-width: 100%; overflow-wrap: anywhere; }
   .composer-dock { padding: 0 0.75rem 0.65rem; flex: none; }
   .composer-pill { padding: 0.75rem 0.55rem 0.45rem; gap: 0; border-radius: 18px; }
   .composer-input { padding-inline: 0.35rem; font-size: 16px; }

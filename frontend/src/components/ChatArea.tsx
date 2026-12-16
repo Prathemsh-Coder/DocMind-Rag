@@ -1,6 +1,8 @@
-import { FormEvent, useEffect, useId, useRef, useState } from "react";
+import { FormEvent, lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { ArrowUp, Compass, FileSearch, Menu, Moon, PanelLeftOpen, Plus, Sparkles, Sun, X } from "lucide-react";
 import { ChatTurn, streamChat } from "../api/client";
+
+const AssistantAnswer = lazy(() => import("./AssistantAnswer"));
 
 const ALLOWED_EXTS = ".pdf,.txt,.md,.csv,.docx";
 
@@ -294,19 +296,13 @@ export function ChatArea({
                   key={idx}
                   className={turn.role === "user" ? "msg-user" : "msg-assistant"}
                 >
-                  <div>
-                    {turn.content || (streaming && turn.role === "assistant" ? "Thinking..." : "")}
-                  </div>
-                  {turn.citations && turn.citations.length > 0 && (
-                    <div className="citations-wrap" aria-label="Sources">
-                      {turn.citations.map((c, cIdx) => (
-                        <span key={cIdx} className="citation-chip" title={c.snippet}>
-                          {c.filename}
-                          {c.page_number ? ` · p.${c.page_number}` : ""}
-                          {c.adjacent ? " (adjacent context)" : ` (${Math.round(c.score * 100)}%)`}
-                        </span>
-                      ))}
-                    </div>
+                  {turn.role === "user" ? turn.content : (
+                    <Suspense fallback="Thinking...">
+                      <AssistantAnswer
+                        text={turn.content || (streaming ? "Thinking..." : "")}
+                        citations={streaming && idx === turns.length - 1 ? undefined : turn.citations}
+                      />
+                    </Suspense>
                   )}
                 </article>
               ))}
