@@ -80,6 +80,8 @@ function Workspace({ session, theme, onToggleTheme }: {
   const [banner, setBanner] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
+  const [quotaVersion, setQuotaVersion] = useState(0);
+  const refreshQuota = () => setQuotaVersion((value) => value + 1);
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -137,6 +139,7 @@ function Workspace({ session, theme, onToggleTheme }: {
       });
     } finally {
       setUploading(false);
+      refreshQuota();
     }
   }
 
@@ -167,6 +170,7 @@ function Workspace({ session, theme, onToggleTheme }: {
   return (
     <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <DocumentSidebar
+        quotaVersion={quotaVersion}
         documents={documents}
         maxDocuments={maxDocuments}
         selectedIds={selectedIds}
@@ -181,6 +185,7 @@ function Workspace({ session, theme, onToggleTheme }: {
         onSignOut={() => void handleSignOut()}
       />
       <ChatArea
+        onChatFinished={refreshQuota}
         hasDocuments={documents.some((doc) => doc.status === "ready")}
         selectedDocIds={selectedIds}
         uploading={uploading}

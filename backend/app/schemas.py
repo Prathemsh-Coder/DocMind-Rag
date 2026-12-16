@@ -70,6 +70,17 @@ class ChatResponse(BaseModel):
     grounded: bool
 
 
+class UsageOut(BaseModel):
+    used: int
+    limit: int
+
+
+class DailyQuotaOut(BaseModel):
+    chats: UsageOut
+    chunks: UsageOut
+    resets_at: datetime
+
+
 class HealthOut(BaseModel):
     status: Literal["ok", "degraded"]
     redis: Literal["connected", "disabled", "error"]

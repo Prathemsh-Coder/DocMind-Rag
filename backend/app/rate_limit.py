@@ -3,6 +3,7 @@ import hashlib
 import logging
 import time
 from collections import deque
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -15,11 +16,16 @@ from redis.exceptions import RedisError
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import Settings
+from app.schemas import DailyQuotaOut, UsageOut
 
 logger = logging.getLogger(__name__)
 Action = Literal["chat", "upload"]
 LEASE_SECONDS = 3600
 REDIS_ERRORS = (RedisError, OSError, TimeoutError)
+
+
+def _prefix(action: Action, user: UUID) -> str:
+    return f"docmind:{{{action}:{user}}}"
 
 # All keys for a script share a Redis cluster hash slot. Use server time so
 # different workers agree on window boundaries. Rejected calls consume no slots.
@@ -116,13 +122,35 @@ class Limits:
         for key in keys:
             self.windows[key].append(now)
 
+    async def daily_usage(self, user: UUID) -> DailyQuotaOut:
+        chat = _prefix("chat", user)
+        upload = _prefix("upload", user)
+        if self.redis is not None:
+            try:
+                # Different hash slots: pipeline the reads without MULTI/EXEC.
+                async with self.redis.pipeline(transaction=False) as pipe:
+                    pipe.time().get(chat + ":daily").get(upload + ":daily")
+                    clock, chats, chunks = await pipe.execute()
+                day = clock[0] // 86400
+            except REDIS_ERRORS:
+                raise _unavailable() from None
+        else:
+            day = int(time.time()) // 86400
+            usage = self.daily if day == self.day else {}
+            chats, chunks = usage.get(chat), usage.get(upload)
+        return DailyQuotaOut(
+            chats=UsageOut(used=int(chats or 0), limit=self.settings.DAILY_CHAT_LIMIT),
+            chunks=UsageOut(used=int(chunks or 0), limit=self.settings.DAILY_EMBEDDING_CHUNK_LIMIT),
+            resets_at=datetime.fromtimestamp((day + 1) * 86400, timezone.utc),
+        )
+
     async def reserve(self, action: Action, user: UUID, cost: int) -> tuple[str, str]:
         s = self.settings
         concurrency, quota = (
             (s.MAX_CONCURRENT_CHATS, s.DAILY_CHAT_LIMIT) if action == "chat"
             else (s.MAX_CONCURRENT_UPLOADS, s.DAILY_EMBEDDING_CHUNK_LIMIT)
         )
-        prefix = f"docmind:{{{action}:{user}}}"
+        prefix = _prefix(action, user)
         key, token = prefix + ":active", uuid4().hex
         if self.redis is not None:
             try:
@@ -136,14 +164,14 @@ class Limits:
             if day != self.day:
                 self.daily.clear()
                 self.day = day
-            used = self.daily.get(key, 0)
+            used = self.daily.get(prefix, 0)
             if len(self.active.get(key, ())) >= concurrency:
                 result = -1
             elif used + cost > quota:
                 result = 86400 - elapsed
             else:
                 self.active.setdefault(key, set()).add(token)
-                self.daily[key] = used + cost
+                self.daily[prefix] = used + cost
                 result = 0
         if result == -1:
             _reject(f"Too many concurrent {action} requests.", 2)

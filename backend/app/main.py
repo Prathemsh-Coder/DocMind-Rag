@@ -2,11 +2,13 @@ from contextlib import asynccontextmanager
 import logging
 import uuid
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.auth import AuthenticatedUser, get_current_user
 from app.config import get_settings
+from app.schemas import DailyQuotaOut
 from app.db import init_db
 from app.rate_limit import LeaseMiddleware, Limits, create_redis
 from app.services.embeddings import ProviderConfigError, UpstreamProviderError
@@ -76,6 +78,14 @@ async def provider_failure(request: Request, exc: Exception):
 async def global_exception_handler(request: Request, exc: Exception):
     logger.error("Unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__)
     return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
+
+@app.get("/api/quota", tags=["usage"])
+async def daily_quota(
+    request: Request, response: Response, user: AuthenticatedUser = Depends(get_current_user)
+) -> DailyQuotaOut:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await request.app.state.limits.daily_usage(user.id)
 
 
 app.include_router(health.router)

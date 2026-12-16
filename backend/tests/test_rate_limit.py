@@ -57,6 +57,7 @@ async def test_local_daily_reset_and_release(monkeypatch):
     limits = Limits(Settings(DAILY_EMBEDDING_CHUNK_LIMIT=5, MAX_CONCURRENT_UPLOADS=1))
     user = uuid4()
     lease = await limits.reserve("upload", user, 4)
+    assert (await limits.daily_usage(user)).chunks.used == 4
     with pytest.raises(HTTPException, match="concurrent"):
         await limits.reserve("upload", user, 1)
     await limits.release(*lease)
@@ -64,7 +65,31 @@ async def test_local_daily_reset_and_release(monkeypatch):
         await limits.reserve("upload", user, 2)
     assert exc.value.headers["Retry-After"] == "1"
     clock.time.return_value += 1
+    assert (await limits.daily_usage(user)).chunks.used == 0
     await limits.reserve("upload", user, 5)
+
+
+async def test_quota_endpoint_is_private_read_only_and_shared(workers, monkeypatch):
+    settings = Settings(DAILY_CHAT_LIMIT=9, DAILY_EMBEDDING_CHUNK_LIMIT=101)
+    writer, reader = [Limits(settings, redis) for redis in workers]
+    monkeypatch.setattr(app.state, "limits", reader)
+    user = AuthenticatedUser(uuid4())
+    for action, cost in [("chat", 1), ("upload", 23)]:
+        slot = await writer.reserve(action, user.id, cost)
+        await writer.release(*slot)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/api/quota")).status_code in (401, 503)
+        monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
+        for _ in range(2):
+            response = await client.get("/api/quota")
+            assert "no-store" in response.headers["cache-control"]
+            data = response.json()
+            assert data["chats"] == {"used": 1, "limit": 9}
+            assert data["chunks"] == {"used": 23, "limit": 101}
+            assert data["resets_at"].endswith("T00:00:00Z")
+        monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: AuthenticatedUser(uuid4()))
+        other = (await client.get(f"/api/quota?user={user.id}")).json()
+        assert other["chats"]["used"] == other["chunks"]["used"] == 0
 
 
 async def test_distributed_user_and_ip_limits_are_atomic(workers):

@@ -14,6 +14,7 @@ interface Props {
   onToggleTheme: () => void;
   onExpandSidebar: () => void;
   onUpload: (file: File) => Promise<void>;
+  onChatFinished: () => void;
 }
 
 const STARTER_PROMPTS = [
@@ -31,6 +32,7 @@ export function ChatArea({
   onToggleTheme,
   onExpandSidebar,
   onUpload,
+  onChatFinished,
 }: Props) {
   const inputId = useId();
   const attachInputId = useId();
@@ -115,6 +117,7 @@ export function ChatArea({
         setError(err instanceof Error ? err.message : "Failed to get answer.");
       }
     } finally {
+      onChatFinished();
       setStreaming(false);
       abortRef.current = null;
     }

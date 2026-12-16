@@ -56,6 +56,19 @@ async function parseError(res: Response): Promise<string> {
   return `Request failed (${res.status})`;
 }
 
+export interface DailyQuota {
+  chats: { used: number; limit: number };
+  chunks: { used: number; limit: number };
+  resets_at: string;
+}
+
+export async function fetchQuota(signal: AbortSignal): Promise<DailyQuota> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`${API_BASE}/api/quota`, { headers, signal, cache: "no-store" });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
 export async function fetchDocuments(): Promise<DocumentListResponse> {
   const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE}/api/documents`, { headers });

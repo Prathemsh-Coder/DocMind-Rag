@@ -1,11 +1,13 @@
 import { useId, useRef, useState } from "react";
 import { FileText, LogOut, PanelLeftClose, Sparkles, SquarePen, Trash2, Upload } from "lucide-react";
 import { DocumentItem } from "../api/client";
+import { QuotaPanel } from "./QuotaPanel";
 
 const MAX_MB = 10;
 const ALLOWED_EXTS = [".pdf", ".txt", ".md", ".csv", ".docx"];
 
 interface Props {
+  quotaVersion: number;
   documents: DocumentItem[];
   maxDocuments: number;
   selectedIds: string[];
@@ -27,6 +29,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function DocumentSidebar({
+  quotaVersion,
   documents,
   maxDocuments,
   selectedIds,
@@ -183,6 +186,7 @@ export function DocumentSidebar({
         })}
       </ul>
 
+      <QuotaPanel version={quotaVersion} />
       <div className="sidebar-footer">
         <span className="user-email" title={userEmail ?? ""}>
           {userEmail ?? "Signed in"}
