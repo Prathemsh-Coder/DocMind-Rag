@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
   deleteDocument,
@@ -12,6 +12,7 @@ import { DocumentSidebar } from "./components/DocumentSidebar";
 import { supabase } from "./lib/supabase";
 
 const MAX_MB = 10;
+const compactLayout = window.matchMedia("(max-width: 960px)");
 const ALLOWED_EXTS = [".pdf", ".txt", ".md", ".csv", ".docx"];
 
 export function App() {
@@ -79,6 +80,34 @@ function Workspace({ session, theme, onToggleTheme }: {
   const [uploading, setUploading] = useState(false);
   const [banner, setBanner] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [compact, setCompact] = useState(compactLayout.matches);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const update = () => setCompact(compactLayout.matches);
+    update();
+    compactLayout.addEventListener("change", update);
+    return () => compactLayout.removeEventListener("change", update);
+  }, []);
+
+  // Some mobile keyboards resize only the visual viewport, not CSS viewport units.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = shell.current;
+    if (!compact || !viewport || !element) return;
+    const resize = () => {
+      if (viewport.scale === 1) {
+        element.style.setProperty("--visible-height", `${viewport.height}px`);
+      }
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      element.style.removeProperty("--visible-height");
+    };
+  }, [compact]);
   const [resetSignal, setResetSignal] = useState(0);
   const [quotaVersion, setQuotaVersion] = useState(0);
   const refreshQuota = () => setQuotaVersion((value) => value + 1);
@@ -167,33 +196,55 @@ function Workspace({ session, theme, onToggleTheme }: {
     if (supabase) await supabase.auth.signOut();
   }
 
+  const sidebar = (
+    <DocumentSidebar
+      compact={compact}
+      quotaVersion={quotaVersion}
+      documents={documents}
+      maxDocuments={maxDocuments}
+      selectedIds={selectedIds}
+      uploading={uploading}
+      banner={banner}
+      userEmail={session.user.email ?? null}
+      onToggleSelect={handleToggleSelect}
+      onUpload={handleUpload}
+      onDelete={handleDelete}
+      onNewChat={() => {
+        setResetSignal((n) => n + 1);
+        drawer.current?.close();
+      }}
+      onCollapse={() => compact ? drawer.current?.close() : setSidebarCollapsed(true)}
+      onSignOut={() => void handleSignOut()}
+    />
+  );
+
   return (
-    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
-      <DocumentSidebar
-        quotaVersion={quotaVersion}
-        documents={documents}
-        maxDocuments={maxDocuments}
-        selectedIds={selectedIds}
-        uploading={uploading}
-        banner={banner}
-        userEmail={session.user.email ?? null}
-        onToggleSelect={handleToggleSelect}
-        onUpload={handleUpload}
-        onDelete={handleDelete}
-        onNewChat={() => setResetSignal((n) => n + 1)}
-        onCollapse={() => setSidebarCollapsed(true)}
-        onSignOut={() => void handleSignOut()}
-      />
+    <div ref={shell} className={`app-shell ${!compact && sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+      {compact ? (
+        <dialog
+          ref={drawer}
+          className="mobile-drawer"
+          aria-label="Documents and account"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) drawer.current?.close();
+          }}
+        >
+          {sidebar}
+        </dialog>
+      ) : sidebar}
       <ChatArea
+        compact={compact}
+        uploadBanner={compact ? banner : null}
+        onDismissBanner={() => setBanner(null)}
         onChatFinished={refreshQuota}
         hasDocuments={documents.some((doc) => doc.status === "ready")}
         selectedDocIds={selectedIds}
         uploading={uploading}
-        sidebarCollapsed={sidebarCollapsed}
+        sidebarCollapsed={compact || sidebarCollapsed}
         resetSignal={resetSignal}
         theme={theme}
         onToggleTheme={onToggleTheme}
-        onExpandSidebar={() => setSidebarCollapsed(false)}
+        onExpandSidebar={() => compact ? drawer.current?.showModal() : setSidebarCollapsed(false)}
         onUpload={handleUpload}
       />
     </div>

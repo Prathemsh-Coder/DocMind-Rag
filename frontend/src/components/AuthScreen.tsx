@@ -60,7 +60,7 @@ export function AuthScreen({ theme, onToggleTheme }: Props) {
 
   return (
     <div className="auth-shell">
-      <div style={{ position: "fixed", top: "1rem", right: "1.25rem" }}>
+      <div className="auth-theme">
         <button
           type="button"
           className="icon-btn"

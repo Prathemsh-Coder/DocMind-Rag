@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { FileText, LogOut, PanelLeftClose, Sparkles, SquarePen, Trash2, Upload } from "lucide-react";
+import { FileText, LogOut, PanelLeftClose, Sparkles, SquarePen, Trash2, Upload, X } from "lucide-react";
 import { DocumentItem } from "../api/client";
 import { QuotaPanel } from "./QuotaPanel";
 
@@ -7,6 +7,7 @@ const MAX_MB = 10;
 const ALLOWED_EXTS = [".pdf", ".txt", ".md", ".csv", ".docx"];
 
 interface Props {
+  compact: boolean;
   quotaVersion: number;
   documents: DocumentItem[];
   maxDocuments: number;
@@ -29,6 +30,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function DocumentSidebar({
+  compact,
   quotaVersion,
   documents,
   maxDocuments,
@@ -84,10 +86,10 @@ export function DocumentSidebar({
         <button
           type="button"
           className="icon-btn"
-          aria-label="Collapse sidebar"
+          aria-label={compact ? "Close sidebar" : "Collapse sidebar"}
           onClick={onCollapse}
         >
-          <PanelLeftClose size={18} aria-hidden="true" />
+          {compact ? <X size={21} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
         </button>
       </div>
 

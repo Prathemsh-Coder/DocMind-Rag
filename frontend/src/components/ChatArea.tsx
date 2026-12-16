@@ -1,10 +1,13 @@
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, Compass, FileSearch, Moon, PanelLeftOpen, Plus, Sparkles, Sun } from "lucide-react";
+import { ArrowUp, Compass, FileSearch, Menu, Moon, PanelLeftOpen, Plus, Sparkles, Sun, X } from "lucide-react";
 import { ChatTurn, streamChat } from "../api/client";
 
 const ALLOWED_EXTS = ".pdf,.txt,.md,.csv,.docx";
 
 interface Props {
+  compact: boolean;
+  uploadBanner: { kind: "error" | "success"; text: string } | null;
+  onDismissBanner: () => void;
   hasDocuments: boolean;
   selectedDocIds: string[];
   uploading: boolean;
@@ -23,6 +26,9 @@ const STARTER_PROMPTS = [
 ];
 
 export function ChatArea({
+  compact,
+  uploadBanner,
+  onDismissBanner,
   hasDocuments,
   selectedDocIds,
   uploading,
@@ -147,7 +153,7 @@ export function ChatArea({
         value={question}
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (!compact && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void submitQuestion();
           }
@@ -208,7 +214,7 @@ export function ChatArea({
               aria-label="Open sidebar"
               onClick={onExpandSidebar}
             >
-              <PanelLeftOpen size={18} aria-hidden="true" />
+              {compact ? <Menu size={22} aria-hidden="true" /> : <PanelLeftOpen size={18} aria-hidden="true" />}
             </button>
           )}
         </div>
@@ -217,7 +223,7 @@ export function ChatArea({
           <Sparkles size={13} aria-hidden="true" color="var(--accent)" />
           <span>
             {selectedDocIds.length > 0
-              ? `Searching ${selectedDocIds.length} selected doc(s)`
+              ? `${selectedDocIds.length} document${selectedDocIds.length === 1 ? "" : "s"} selected`
               : "All documents"}
           </span>
         </div>
@@ -236,6 +242,17 @@ export function ChatArea({
           )}
         </button>
       </header>
+
+      {compact && (uploading || uploadBanner) && (
+        <div className={`mobile-notice status-banner ${uploading ? "" : uploadBanner?.kind}`} role="status">
+          <span>{uploading ? "Indexing document…" : uploadBanner?.text}</span>
+          {!uploading && (
+            <button type="button" className="icon-btn" aria-label="Dismiss notification" onClick={onDismissBanner}>
+              <X size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
       {turns.length === 0 ? (
         <section className="chat-scroll" aria-label="Welcome">
