@@ -127,7 +127,7 @@ async def test_concurrent_uploads_and_scoped_retrieval(monkeypatch):
             async def score(instruction, payload):
                 assert engine.pool.checkedout() == 0
                 assert len(payload["passages"]) == 4
-                return {"scores": [95 if p["part"] == 1 else 5 for p in payload["passages"]]}
+                return {"scores": {k: 95 if p["part"] == 1 else 5 for k, p in payload["passages"].items()}}
 
             monkeypatch.setattr(rag, "query_embedding", inverted)
             monkeypatch.setattr(rag, "model_json", score)
