@@ -1,4 +1,7 @@
+import json
 import logging
+import os
+import re
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -13,7 +16,60 @@ from app.main import app
 from app.routers import chat
 from app.services import embeddings
 from app.services.chunker import chunk_pages
+from app.services.llm import build_messages, generate_answer
 from app.services.rag import _assemble_context
+
+
+@pytest.mark.skipif(os.getenv("RUN_LIVE_RAG_TESTS") != "1", reason="Requires a live chat provider")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contradicted", [True, False])
+async def test_live_correction_vs_missing_fact(contradicted):
+    # A real generation is opt-in: mocking the answer would not exercise the prompt.
+    source = dict(filename="policy.txt", page_number=None, content=(
+        "North Pier: Revision 2 supersedes Revision 1. Full-time staff now receive "
+        "17 annual leave days instead of 12. South Pier grants 24 annual leave days."
+    ))
+    question = (
+        "Why does North Pier give full-time staff 24 annual leave days?"
+        if contradicted else "What is North Pier's annual revenue?"
+    )
+    answer = await generate_answer(build_messages(question, [source], []))
+    if contradicted:
+        assert re.search(r"\b17\b", answer), answer
+        assert "policy.txt" in answer
+    else:
+        assert "I couldn't find an answer" in answer
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_chat_preserves_source_identifiers_across_token_boundaries(monkeypatch, stream):
+    db = AsyncMock()
+    db.execute.return_value = MagicMock()
+    db.execute.return_value.scalar_one.return_value = True
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: AuthenticatedUser(uuid4()))
+    chunk = dict(document_id=uuid4(), filename="guide.txt", page_number=None,
+                 chunk_index=0, similarity=0.9,
+                 content="Code OL-7392-Q. Other: ZZ‑23. Both AB-1 and AB‑1 exist.")
+    monkeypatch.setattr(chat, "retrieve_relevant_chunks", AsyncMock(return_value=[chunk]))
+    raw = "**OL-7392‑Q**; AB–1, unknown OL‑7393‑Q, six‑month, XOL‑7392‑Q. ZZ-23"
+
+    async def tokens(messages):
+        for character in raw:
+            yield character
+
+    monkeypatch.setattr(chat, "stream_answer", tokens)
+    monkeypatch.setattr(chat, "generate_answer", AsyncMock(return_value=raw))
+    endpoint = "stream" if stream else "ask"
+    response = TestClient(app).post("/api/chat/" + endpoint, json={"question": "Which codes?"})
+    assert response.status_code == 200
+    if stream:
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        answer = "".join(event.get("token", "") for event in events)
+        assert events[-1] == {"grounded": True}
+    else:
+        answer = response.json()["answer"]
+    assert answer == "**OL-7392-Q**; AB–1, unknown OL‑7393‑Q, six‑month, XOL‑7392‑Q. ZZ‑23"
 
 
 def test_hard_boundary_preserves_identifier_and_resets_on_new_page():

@@ -12,6 +12,7 @@ from app.db import get_db
 from app.models import Document
 from app.rate_limit import check_rate, reserve_ai
 from app.schemas import ChatRequest, ChatResponse
+from app.services.identifiers import SourceIdentifiers
 from app.services.llm import build_messages, generate_answer, stream_answer
 from app.services.rag import retrieve_relevant_chunks, to_citations
 
@@ -60,8 +61,9 @@ async def ask_question(
 
     messages = build_messages(body.question, chunks, body.history)
     answer = await generate_answer(messages)
+    identifiers = SourceIdentifiers(chunks)
     return ChatResponse(
-        answer=answer,
+        answer=identifiers.feed(answer) + identifiers.flush(),
         citations=to_citations(chunks),
         grounded=True,
     )
@@ -108,12 +110,16 @@ async def ask_question_stream(
 
     async def _event_generator() -> AsyncIterator[str]:
         yield _sse_event("citations", {"citations": citations_payload})
+        identifiers = SourceIdentifiers(chunks)
         try:
             async for token in stream_answer(messages):
                 if await request.is_disconnected():
                     logger.info("Client disconnected mid-stream.")
                     return
-                yield _sse_event("token", {"token": token})
+                if ready := identifiers.feed(token):
+                    yield _sse_event("token", {"token": ready})
+            if tail := identifiers.flush():
+                yield _sse_event("token", {"token": tail})
             yield _sse_event("done", {"grounded": True})
         except Exception as exc:
             logger.warning("Stream failed: %s", type(exc).__name__)
