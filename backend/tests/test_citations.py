@@ -38,10 +38,34 @@ def test_invalid_references_do_not_leak(marker):
     assert not cited.citations
 
 
-def test_no_support_no_citation_and_plain_markdown_is_preserved():
+def test_question_terms_alone_are_not_evidence():
     cited = CitedAnswer([source("CEO of Echo is Mira")], "Who is CEO of Echo?")
     assert cited.feed("CEO of Echo is Fred[S1]", final=True) == "CEO of Echo is Fred"
     assert not cited.citations
+
+
+@pytest.mark.parametrize(("question", "answer", "expected"), [
+    ("Who manages Silver Fern?", "Isha Rao manages the Silver Fern project.", "Isha Rao"),
+    ("Which project has the highest budget?", "Blue Orbit at INR 310,000", "310,000"),
+])
+def test_verify_the_passage_not_just_the_document(question, answer, expected):
+    intro = source("Internal project information. Hotel limit INR 3,200.", 1)
+    table = dict(intro, chunk_index=4, page_number=2,
+                 content="Silver Fern | Isha Rao\nBlue Orbit | INR 310,000")
+    cited = CitedAnswer([intro, table], question)
+    assert cited.feed(answer + " [S1][S2][S2]", final=True) == answer + " [1]"
+    assert len(cited.citations) == 1
+    assert cited.citations[0].page_number == 2
+    assert expected in cited.citations[0].snippet
+
+
+def test_number_disagreement_does_not_support_a_claim():
+    cited = CitedAnswer([source("Permanent employees receive 18 paid days.")], "How many days?")
+    cited.feed("Permanent employees receive 25 paid days [S1]", final=True)
+    assert not cited.citations
+
+
+def test_no_support_no_citation_and_plain_markdown_is_preserved():
     cited = CitedAnswer([source("Limit 18")], "Limit?")
     assert cited.feed("12 < 18 [S1]", final=True) == "12 < 18 [1]"
     cited = CitedAnswer([source("Annual leave is 18 days.")], "CEO?")

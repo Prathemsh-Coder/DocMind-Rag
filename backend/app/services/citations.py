@@ -15,15 +15,14 @@ def _terms(text: str) -> set[str]:
     return set(re.findall(r"\w+", text)) - _STOP
 
 
-def evidence_excerpt(content: str, claim: str, question: str) -> str | None:
+def _evidence(content: str, facts: set[str], query: set[str]) -> tuple[int, str]:
     """Center a verbatim window on the best matching sentence or table row."""
-    facts, query = _terms(claim), _terms(question)
-    if not facts or "couldn't find an answer" in claim.casefold():
-        return None
     # A repeated question alone ("CEO of X") is not evidence for an answer ("Y").
     novel = facts - query
-    if novel and novel.isdisjoint(_terms(content)):
-        return None
+    numbers = {term for term in novel if term.isdecimal()}
+    words = _terms(content)
+    if (novel and novel.isdisjoint(words)) or (numbers and numbers.isdisjoint(words)):
+        return 0, ""
     best, center = 0, 0
     for span in re.finditer(r"[^\n.!?]+(?:[.!?]+|$)?", content):
         text = span.group()
@@ -31,7 +30,7 @@ def evidence_excerpt(content: str, claim: str, question: str) -> str | None:
         shared = terms & facts
         if not shared:
             continue
-        score = len(shared) + 2 * len(shared - query) + len(terms & query)
+        score = len(shared) + 2 * len(shared - query) + len(terms & query) + 4 * len(shared & numbers)
         if score > best:
             best = score
             # A single line can exceed the display budget.
@@ -39,10 +38,11 @@ def evidence_excerpt(content: str, claim: str, question: str) -> str | None:
                            if m.group().casefold() in novel), None)
             center = span.start() + (anchor.start() if anchor else len(text) // 2)
     if not best:
-        return None
+        return 0, ""
     start = max(0, min(center - 140, len(content) - 320))
     end = start + 320
-    return ("…" if start else "") + content[start:end].strip() + ("…" if end < len(content) else "")
+    excerpt = ("…" if start else "") + content[start:end].strip() + ("…" if end < len(content) else "")
+    return best, excerpt
 
 
 class CitedAnswer:
@@ -50,13 +50,28 @@ class CitedAnswer:
 
     def __init__(self, chunks: list[dict], question: str):
         self.chunks = chunks
-        self.question = question
+        self._query = _terms(question)
         self.identifiers = SourceIdentifiers(chunks)
         self.citations: list[CitationOut] = []
         self._numbers: dict[int, int] = {}
         self._pending = ""
         self._claim = ""
         self._after_reference = False
+        self._claim_sources: set[int] = set()
+
+    def _passage(self, index: int, facts: set[str]) -> tuple[int, str]:
+        """Prefer a clearly stronger passage, never switch documents or invent pages."""
+        source = self.chunks[index]
+        best, excerpt = _evidence(source["content"], facts, self._query)
+        original = best
+        chosen = index
+        for other, chunk in enumerate(self.chunks):
+            if other == index or chunk["document_id"] != source["document_id"]:
+                continue
+            score, alternative = _evidence(chunk["content"], facts, self._query)
+            if score > best and (not original or score >= original + 3):
+                chosen, best, excerpt = other, score, alternative
+        return chosen, excerpt
 
     def _reference(self, marker: str) -> str:
         label = marker[1:-1].strip(" \t\u200b")
@@ -65,15 +80,19 @@ class CitedAnswer:
         if not _REFERENCE.fullmatch(label):
             return "" if _METADATA.search(label) or marker.startswith("【") else marker
 
+        facts = _terms(self._claim)
+        if not facts or "couldn't find an answer" in self._claim.casefold():
+            return ""
         result = []
         for raw in dict.fromkeys(re.findall(r"\d+", label)):
             index = int(raw) - 1
             if not 0 <= index < len(self.chunks):
                 continue
-            chunk = self.chunks[index]
-            snippet = evidence_excerpt(chunk["content"], self._claim, self.question)
-            if not snippet:
+            index, snippet = self._passage(index, facts)
+            if not snippet or index in self._claim_sources:
                 continue
+            self._claim_sources.add(index)
+            chunk = self.chunks[index]
             if index not in self._numbers:
                 self.citations.append(CitationOut(
                     document_id=chunk["document_id"], filename=chunk["filename"],
@@ -108,6 +127,7 @@ class CitedAnswer:
             else:
                 if self._after_reference and char.isalnum():
                     self._claim = ""
+                    self._claim_sources.clear()
                     self._after_reference = False
                 self._claim = (self._claim + char)[-1000:]
                 output.append(char)
