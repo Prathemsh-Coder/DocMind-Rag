@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     MIN_SIMILARITY_SCORE: float = 0.25
     RERANK_ENABLED: bool = True
     MIN_RERANK_SCORE: int = Field(50, ge=0, le=100)
+    VERIFY_CLAIMS: bool = False
     MAX_QUESTION_CHARS: int = 2000
 
     # Security & Rate Limiting

@@ -13,7 +13,7 @@ HISTORY = [ChatMessage(role="user", content="Who manages Copper Lantern?"),
 
 async def test_rewrites_only_followups_and_preserves_comparison(monkeypatch):
     plan = AsyncMock(return_value={"subject": "Copper Lantern"})
-    monkeypatch.setattr(rewrite, "retrieval_plan", plan)
+    monkeypatch.setattr(rewrite, "model_json", plan)
     for q in ("What is the IT helpdesk extension?", "Who manages Blue Orbit?"):
         assert await rewrite.retrieval_question(q, HISTORY) == q
     assert await rewrite.retrieval_question("What is its budget?", []) == "What is its budget?"

@@ -8,12 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthenticatedUser, get_current_user
+from app.config import get_settings
 from app.db import get_db
 from app.models import Document
 from app.rate_limit import check_rate, reserve_ai
 from app.schemas import ChatRequest, ChatResponse
 from app.services.citations import CitedAnswer
-from app.services.llm import build_messages, generate_answer, stream_answer
+from app.services.llm import build_messages, claims_supported, generate_answer, stream_answer
 from app.services.rag import retrieve_relevant_chunks
 from app.services.rewrite import retrieval_question
 
@@ -50,6 +51,19 @@ async def _retrieve(request: Request, body: ChatRequest, user: AuthenticatedUser
     return chunks
 
 
+async def _complete_answer(body: ChatRequest, chunks: list[dict]) -> ChatResponse:
+    messages = build_messages(body.question, chunks, body.history)
+    draft = await generate_answer(messages)
+    cited = CitedAnswer(chunks, body.question)
+    text = cited.feed(draft, final=True)
+    if get_settings().VERIFY_CLAIMS and not await claims_supported(body.question, text, cited.citations):
+        return ChatResponse(
+            answer="I couldn't verify the answer against the uploaded documents.",
+            citations=[], grounded=False,
+        )
+    return ChatResponse(answer=text, citations=cited.citations, grounded=bool(cited.citations))
+
+
 @router.post("/ask", response_model=ChatResponse)
 async def ask_question(
     request: Request,
@@ -66,13 +80,7 @@ async def ask_question(
     if not chunks:
         return ChatResponse(answer=NO_MATCH_MSG, citations=[], grounded=False)
 
-    messages = build_messages(body.question, chunks, body.history)
-    answer = await generate_answer(messages)
-    cited = CitedAnswer(chunks, body.question)
-    text = cited.feed(answer, final=True)
-    return ChatResponse(
-        answer=text, citations=cited.citations, grounded=bool(cited.citations),
-    )
+    return await _complete_answer(body, chunks)
 
 
 def _sse_event(event: str, data: dict) -> str:
@@ -105,11 +113,17 @@ async def ask_question_stream(
 
         return StreamingResponse(_no_match_stream(), media_type="text/event-stream")
 
-    messages = build_messages(body.question, chunks, body.history)
-
     async def _event_generator() -> AsyncIterator[str]:
         cited = CitedAnswer(chunks, body.question)
         try:
+            # Never emit a provisional answer when strict verification is enabled.
+            if get_settings().VERIFY_CLAIMS:
+                result = await _complete_answer(body, chunks)
+                yield _sse_event("token", {"token": result.answer})
+                yield _sse_event("citations", {"citations": result.model_dump(mode="json")["citations"]})
+                yield _sse_event("done", {"grounded": result.grounded})
+                return
+            messages = build_messages(body.question, chunks, body.history)
             async for token in stream_answer(messages):
                 if await request.is_disconnected():
                     logger.info("Client disconnected mid-stream.")

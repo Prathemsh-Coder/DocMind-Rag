@@ -130,7 +130,7 @@ async def test_concurrent_uploads_and_scoped_retrieval(monkeypatch):
                 return {"scores": [95 if p["part"] == 1 else 5 for p in payload["passages"]]}
 
             monkeypatch.setattr(rag, "query_embedding", inverted)
-            monkeypatch.setattr(rag, "retrieval_plan", score)
+            monkeypatch.setattr(rag, "model_json", score)
             monkeypatch.setattr(settings, "RERANK_ENABLED", True)
             async with AsyncSessionLocal() as db:
                 hits = await rag.retrieve_relevant_chunks(db, "needle", other)

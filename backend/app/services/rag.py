@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.models import Document, DocumentChunk
 from app.rate_limit import REDIS_ERRORS
 from app.services.embeddings import embed_texts
-from app.services.llm import retrieval_plan
+from app.services.llm import model_json
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ async def rerank(question: str, ranked: list[dict], top_k: int, minimum: int) ->
     for hit in candidates:
         doc = docs.setdefault(hit["document_id"], len(docs) + 1)
         passages.append({"doc": doc, "part": hit["chunk_index"], "text": hit["content"][:limit]})
-    plan = await retrieval_plan(_RERANK, {"query": question, "passages": passages})
+    plan = await model_json(_RERANK, {"query": question, "passages": passages})
     scores = plan.get("scores") if plan else None
     if (not isinstance(scores, list) or len(scores) != len(candidates)
             or any(type(s) is not int or not 0 <= s <= 100 for s in scores)):

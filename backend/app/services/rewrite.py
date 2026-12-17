@@ -2,7 +2,7 @@
 import re
 
 from app.schemas import ChatMessage
-from app.services.llm import retrieval_plan
+from app.services.llm import model_json
 
 _REFERENCE = re.compile(
     r"\b(?:it|its|they|them|their|he|she|his|her|those|these|former|latter|"
@@ -23,7 +23,7 @@ async def retrieval_question(question: str, history: list[ChatMessage]) -> str:
         return question
 
     recent = [{"role": msg.role, "text": msg.content[:500]} for msg in history[-6:]]
-    plan = await retrieval_plan(_INSTRUCTION, {"history": recent, "question": question})
+    plan = await model_json(_INSTRUCTION, {"history": recent, "question": question})
     subject = plan.get("subject") if plan else None
     if not isinstance(subject, str) or not 1 <= len(subject.strip()) <= 120:
         return question

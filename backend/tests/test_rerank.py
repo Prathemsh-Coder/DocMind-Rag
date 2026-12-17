@@ -13,7 +13,7 @@ def candidates(count=4):
 
 async def test_rescore_promotes_lower_hits_and_filters_neighbors(monkeypatch):
     plan = AsyncMock(return_value={"scores": [8, 50, 97, 50]})
-    monkeypatch.setattr(rag, "retrieval_plan", plan)
+    monkeypatch.setattr(rag, "model_json", plan)
     hits, blocked = await rag.rerank("topic", candidates(), 2, 50)
     assert [h["content"] for h in hits] == ["passage 2", "passage 1"]
     assert blocked == {(0, 0)}
@@ -21,7 +21,7 @@ async def test_rescore_promotes_lower_hits_and_filters_neighbors(monkeypatch):
 
 
 async def test_unrelated_candidates_can_all_fail_threshold(monkeypatch):
-    monkeypatch.setattr(rag, "retrieval_plan", AsyncMock(return_value={"scores": [49] * 4}))
+    monkeypatch.setattr(rag, "model_json", AsyncMock(return_value={"scores": [49] * 4}))
     hits, blocked = await rag.rerank("topic", candidates(), 2, 50)
     assert hits == [] and len(blocked) == 4
 
@@ -29,6 +29,6 @@ async def test_unrelated_candidates_can_all_fail_threshold(monkeypatch):
 @pytest.mark.parametrize("plan", [None, {}, {"scores": [1]}, {"scores": [100, -1, 23, 95]},
                                   {"scores": [1, 2, 3, True]}, {"scores": "1234"}])
 async def test_invalid_plan_preserves_rrf(monkeypatch, plan):
-    monkeypatch.setattr(rag, "retrieval_plan", AsyncMock(return_value=plan))
+    monkeypatch.setattr(rag, "model_json", AsyncMock(return_value=plan))
     ranked = candidates()
     assert await rag.rerank("topic", ranked, 2, 50) == (ranked[:2], set())
