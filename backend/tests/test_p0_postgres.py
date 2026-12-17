@@ -71,7 +71,8 @@ async def test_concurrent_uploads_and_scoped_retrieval(monkeypatch):
             async def generate(messages):
                 assert engine.pool.checkedout() == 0
                 assert "unrelated" not in messages[-1]["content"]
-                return "answer"
+                assert all(word in messages[-1]["content"] for word in ("previous", "needle", "next"))
+                return "previous [S1] needle [S2] next [S3]"
 
             monkeypatch.setattr(chat, "generate_answer", generate)
             queries = []

@@ -36,7 +36,7 @@ async def test_live_correction_vs_missing_fact(contradicted):
     answer = await generate_answer(build_messages(question, [source], []))
     if contradicted:
         assert re.search(r"\b17\b", answer), answer
-        assert "policy.txt" in answer
+        assert "S1" in answer
     else:
         assert "I couldn't find an answer" in answer
 
@@ -66,7 +66,7 @@ def test_chat_preserves_source_identifiers_across_token_boundaries(monkeypatch, 
     if stream:
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
         answer = "".join(event.get("token", "") for event in events)
-        assert events[-1] == {"grounded": True}
+        assert events[-2:] == [{"citations": []}, {"grounded": False}]
     else:
         answer = response.json()["answer"]
     assert answer == "**OL-7392-Q**; AB–1, unknown OL‑7393‑Q, six‑month, XOL‑7392‑Q. ZZ‑23"

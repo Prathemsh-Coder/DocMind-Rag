@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Document, DocumentChunk
 from app.rate_limit import REDIS_ERRORS
-from app.schemas import CitationOut
 from app.services.embeddings import embed_texts
 
 logger = logging.getLogger(__name__)
@@ -205,18 +204,3 @@ def _assemble_context(seeds: list[dict], neighbors: dict, budget: int) -> list[d
             result.append(selected.pop((doc_id, index)))
             index += 1
     return result
-
-
-def to_citations(chunks: list[dict]) -> list[CitationOut]:
-    return [
-        CitationOut(
-            document_id=c["document_id"],
-            filename=c["filename"],
-            page_number=c["page_number"],
-            chunk_index=c["chunk_index"],
-            score=round(c["similarity"], 3),
-            adjacent=c.get("adjacent", False),
-            snippet=c["content"][:220] + ("..." if len(c["content"]) > 220 else ""),
-        )
-        for c in chunks
-    ]

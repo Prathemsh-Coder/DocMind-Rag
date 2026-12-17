@@ -12,9 +12,9 @@ from app.db import get_db
 from app.models import Document
 from app.rate_limit import check_rate, reserve_ai
 from app.schemas import ChatRequest, ChatResponse
-from app.services.identifiers import SourceIdentifiers
+from app.services.citations import CitedAnswer
 from app.services.llm import build_messages, generate_answer, stream_answer
-from app.services.rag import retrieve_relevant_chunks, to_citations
+from app.services.rag import retrieve_relevant_chunks
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -61,11 +61,10 @@ async def ask_question(
 
     messages = build_messages(body.question, chunks, body.history)
     answer = await generate_answer(messages)
-    identifiers = SourceIdentifiers(chunks)
+    cited = CitedAnswer(chunks, body.question)
+    text = cited.feed(answer, final=True)
     return ChatResponse(
-        answer=identifiers.feed(answer) + identifiers.flush(),
-        citations=to_citations(chunks),
-        grounded=True,
+        answer=text, citations=cited.citations, grounded=bool(cited.citations),
     )
 
 
@@ -105,22 +104,21 @@ async def ask_question_stream(
 
         return StreamingResponse(_no_match_stream(), media_type="text/event-stream")
 
-    citations_payload = [c.model_dump(mode="json") for c in to_citations(chunks)]
     messages = build_messages(body.question, chunks, body.history)
 
     async def _event_generator() -> AsyncIterator[str]:
-        yield _sse_event("citations", {"citations": citations_payload})
-        identifiers = SourceIdentifiers(chunks)
+        cited = CitedAnswer(chunks, body.question)
         try:
             async for token in stream_answer(messages):
                 if await request.is_disconnected():
                     logger.info("Client disconnected mid-stream.")
                     return
-                if ready := identifiers.feed(token):
+                if ready := cited.feed(token):
                     yield _sse_event("token", {"token": ready})
-            if tail := identifiers.flush():
+            if tail := cited.feed("", final=True):
                 yield _sse_event("token", {"token": tail})
-            yield _sse_event("done", {"grounded": True})
+            yield _sse_event("citations", {"citations": [c.model_dump(mode="json") for c in cited.citations]})
+            yield _sse_event("done", {"grounded": bool(cited.citations)})
         except Exception as exc:
             logger.warning("Stream failed: %s", type(exc).__name__)
             yield _sse_event("error", {"detail": "AI service unavailable. Try again later."})
