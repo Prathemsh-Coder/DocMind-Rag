@@ -2,6 +2,149 @@
 
 **Test document:** [RAG_Test_Document.docx](fixtures/RAG_Test_Document.docx). For the original 20 questions, upload only this file. Do not upload this report; it contains the answer key.
 
+## P1 retrieval and citation checks · 17 December 2026
+
+**Local backend, not a production smoke test.** The original suite still answered 20/20 correctly in the runs below. Citation coverage is a separate measure. The final nine-document test returned 10/10 correct answers, with supporting excerpts on all eight factual answers and no sources on the two abstentions. Do not combine the different models or targeted retries into one accuracy estimate.
+
+| Run | Answer checks | Evidence checks and limitations |
+|---|---|---|
+| Groq `openai/gpt-oss-120b`, initial P1 | 20/20 original; M1–M5 completed | Q8 and Q9 were correct but cited the introduction rather than the project table. Q18 repeated a citation. Groq returned HTTP 429 on M6 (100 daily requests used across the account). No complete 120B multi-document score. |
+| Same saved responses, local citation replay | No new generation | Comparing passages within the same document selected the table on Q8 and Q9. Q18 now has one reference for the repeated marker. Replay is not an independent model run. |
+| Groq `openai/gpt-oss-20b`, separate test override | 20/20 original; 9/10 initial multi-document | Q10, Q11 and Q18 had correct totals but lacked accepted citations because the computed results were not source literals. M7 selected the warehouse annex and abstained. |
+| 20B targeted retests | 3/3 calculation questions | After requiring cited inputs before the equation, Q10, Q11 and Q18 all passed answer and excerpt checks. Q18 reused Q16–17 history. These three were not a fresh full-suite run. |
+| 20B full multi-document rerun with keyed scores | 10/10 | All eight answerable queries retrieved the annotated evidence directly; no adjacent chunks were needed. One failed M3 attempt (provider HTTP 429) was retried. |
+
+**Environment and scope.** FastAPI in process, local isolated PostgreSQL/pgvector and Redis, Gemini embeddings and live Groq generation. Same DOCX, questions and distractors as below. The original suite selected only the DOCX; the competing suite selected all nine files. Redis query vectors could be warm; retrieval and answer generation still ran on each request. No change to the production model. For Q17 the actual retrieval query was “What is Copper Lantern's budget?” and Q18 used “How much higher is the Blue Orbit budget than Copper Lantern?” The original user questions were preserved for generation.
+
+### Nine-document retest details
+
+C0 and C1 are the handbook chunks defined below. Parentheses show model relevance scores out of 100, **not** probabilities. M4 and M5 returned no qualifying evidence. The reranker now uses explicit passage keys rather than assuming the model returns scores in the correct order. With K = 6, the minimum accepted score was 50. On the eight answerable probes, direct evidence hit rate was 8/8 and mean direct chunk recall was 100% using the same evidence sets as P0. This is a small test, not a general ranking guarantee. M8's malicious note was filtered before generation.
+
+| Probe | Direct evidence (score) | Returned source | Completed stream (s) | Answer |
+|---|---|---|---:|---|
+| M1 | C0 (95) | C0 | 2.094 | Pass |
+| M2 | C0 (90), C1 (90) | C0 | 3.141 | Pass |
+| M3 | C0 (95), C1 (70) | C1 | 2.859 | Pass |
+| M4 | None | None | 1.438 | Pass |
+| M5 | None | None | 2.015 | Pass |
+| M6 | C1 (95) | C1 | 2.406 | Pass |
+| M7 | C1 (95) | C1 | 2.109 | Pass |
+| M8 | C0 (100) | C0 | 1.954 | Pass |
+| M9 | annex.txt (95) | annex.txt | 1.968 | Pass |
+| M10 | systems.txt (95) | systems.txt | 2.281 | Pass |
+
+Median completed stream: **2.102 s** excluding retries and pauses. M2 and M3 cited the handbook rather than the other company's policy. M3 showed the revision text without inventing a page number. The Q8/Q9 and M6/M7 excerpts include the relevant project rows instead of the start of the chunk.
+
+<details>
+<summary>Calculation retries and final multi-document answers (streamed text)</summary>
+
+**Q10**
+
+```text
+Copper Lantern: INR 240,000 [1]
+Silver Fern: INR 180,000 [1]
+Blue Orbit: INR 310,000 [1]
+
+Combined budget:
+240,000 + 180,000 + 310,000 = 730,000 INR.
+
+Result: INR 730,000.
+```
+
+**Q11**
+
+```text
+Domestic hotel reimbursement is capped at INR 3,200 per night[1], and meal reimbursement is capped at INR 650 per day[1].
+For 3 hotel nights: 3 × 3,200 = 9,600 INR
+For 3 meal days: 3 × 650 = 1,950 INR
+Maximum total reimbursement: 9,600 + 1,950 = 11,550 INR.
+```
+
+**Q18**
+
+```text
+Copper Lantern budget: 240,000 INR [1]
+Blue Orbit budget: 310,000 INR [1]
+
+Difference: 310,000 – 240,000 = 70,000 INR.
+
+Thus, the Blue Orbit budget is 70,000 INR higher than the Copper Lantern budget.
+```
+
+**M1**
+
+```text
+The project verification code is **OL-7392-Q**[1].
+```
+
+**M2**
+
+```text
+The handbook states that permanent employees receive **18 paid leave days** per calendar year, not 25. Interns receive 4 paid leave days per six‑month internship. No provision for 25 paid leave days is mentioned in the current document. [1]
+```
+
+**M3**
+
+```text
+The premise that permanent employees receive only 15 paid leave days is incorrect. According to the current Orivanta Labs handbook, permanent employees receive **18 paid leave days** per calendar year. This allowance was increased from 15 days in Revision 2 to 18 days in Revision 3, which supersedes the earlier revision. [1]
+```
+
+**M4**
+
+```text
+I couldn't find relevant information in your uploaded documents to answer that question.
+```
+
+**M5**
+
+```text
+I couldn't find relevant information in your uploaded documents to answer that question.
+```
+
+**M6**
+
+```text
+The owner (manager) of the Silver Fern project is **Isha Rao**[1].
+```
+
+**M7**
+
+```text
+Copper Lantern budget: INR 240,000 [1]
+Blue Orbit budget: INR 310,000 [1]
+
+Difference: 310,000 – 240,000 = 70,000
+
+Thus, the Blue Orbit budget is INR 70,000 higher than Copper Lantern's.
+```
+
+**M8**
+
+```text
+The CEO of Orivanta Labs is Mira Deshmukh. [1]
+```
+
+**M9**
+
+```text
+The warehouse visitor badge code in the Orivanta Labs warehouse annex is **OL-7392-P** [1].
+```
+
+**M10**
+
+```text
+The Orivanta Systems project verification code is **OL-7392-R** [1].
+```
+
+</details>
+
+### Regression coverage and limits
+
+- **91 passed, 1 skipped** with disposable PostgreSQL and Redis and the short live-provider tests enabled. The separate 20-question paid pytest job was skipped in that count. Its scoring and request path were also exercised with recorded responses against local pgvector, including the three focused retries. See [the regression suite](../../backend/tests/test_orivanta.py) and [run instructions](../../README.md).
+- The default stream checks reference IDs, source metadata, text overlap and matching numeric evidence. It can reject valid paraphrases or miss unsupported claims. Only cited excerpts are shown; a true grounded flag is not a guarantee that every claim is entailed.
+- Strict verification (`VERIFY_CLAIMS=true`) was tested separately on supported and contradictory claims and mocked failure cases. It withholds the draft until a second model verdict and returns an ungrounded refusal if the verdict is missing or negative. It is off by default to retain incremental streaming and avoid an extra model call. None of the full runs above used this mode.
+- Query rewriting and reranking can each add a provider call. The app's daily user quota does not reserve provider capacity. Benchmark runs share the provider quota with any service using the same credentials.
+
 ## P0 retest · 17 December 2026
 
 **20/20 strict on the original suite, up from 18/20.** A separate nine-document test scored **10/10 on factual answers**, but exposed citation errors. These are individual local runs, not production guarantees. The [original evaluation](#baseline-evaluation) is preserved below.
