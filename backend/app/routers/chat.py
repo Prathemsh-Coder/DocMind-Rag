@@ -15,6 +15,7 @@ from app.schemas import ChatRequest, ChatResponse
 from app.services.citations import CitedAnswer
 from app.services.llm import build_messages, generate_answer, stream_answer
 from app.services.rag import retrieve_relevant_chunks
+from app.services.rewrite import retrieval_question
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -38,6 +39,17 @@ async def _has_ready_documents(
     return bool(exists)
 
 
+async def _retrieve(request: Request, body: ChatRequest, user: AuthenticatedUser, db: AsyncSession) -> list[dict]:
+    await reserve_ai(request, "chat", user.id)
+    query = await retrieval_question(body.question, body.history)
+    chunks = await retrieve_relevant_chunks(
+        db, query, owner_id=user.id, document_ids=body.document_ids,
+        redis=request.app.state.limits.redis,
+    )
+    await db.rollback()  # No transaction during generation or streaming.
+    return chunks
+
+
 @router.post("/ask", response_model=ChatResponse)
 async def ask_question(
     request: Request,
@@ -50,12 +62,7 @@ async def ask_question(
     if not await _has_ready_documents(db, user.id, body.document_ids):
         return ChatResponse(answer=NO_DOCS_MSG, citations=[], grounded=False)
 
-    await reserve_ai(request, "chat", user.id)
-    chunks = await retrieve_relevant_chunks(
-        db, body.question, owner_id=user.id, document_ids=body.document_ids,
-        redis=request.app.state.limits.redis,
-    )
-    await db.rollback()  # No transaction during generation or streaming.
+    chunks = await _retrieve(request, body, user, db)
     if not chunks:
         return ChatResponse(answer=NO_MATCH_MSG, citations=[], grounded=False)
 
@@ -89,13 +96,7 @@ async def ask_question_stream(
 
         return StreamingResponse(_empty_stream(), media_type="text/event-stream")
 
-    await reserve_ai(request, "chat", user.id)
-    chunks = await retrieve_relevant_chunks(
-        db, body.question, owner_id=user.id, document_ids=body.document_ids,
-        redis=request.app.state.limits.redis,
-    )
-
-    await db.rollback()  # No transaction during generation or streaming.
+    chunks = await _retrieve(request, body, user, db)
     if not chunks:
         async def _no_match_stream() -> AsyncIterator[str]:
             yield _sse_event("citations", {"citations": []})
