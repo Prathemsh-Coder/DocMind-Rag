@@ -118,6 +118,23 @@ async def test_concurrent_uploads_and_scoped_retrieval(monkeypatch):
             other_answer = await client.post("/api/chat/ask", json={"question": "needle"})
             assert len(other_answer.json()["citations"]) == 3
             assert document_id not in other_answer.text
+
+            # Deliberately invert the vector ranking. FTS must still contribute the
+            # correct page, and filtered neighbors must not re-enter the context.
+            async def inverted(*args):
+                return [-x for x in vector]
+
+            async def score(instruction, payload):
+                assert engine.pool.checkedout() == 0
+                assert len(payload["passages"]) == 4
+                return {"scores": [95 if p["part"] == 1 else 5 for p in payload["passages"]]}
+
+            monkeypatch.setattr(rag, "query_embedding", inverted)
+            monkeypatch.setattr(rag, "retrieval_plan", score)
+            monkeypatch.setattr(settings, "RERANK_ENABLED", True)
+            async with AsyncSessionLocal() as db:
+                hits = await rag.retrieve_relevant_chunks(db, "needle", other)
+            assert [(h["page_number"], h["rerank_score"]) for h in hits] == [(2, 95)]
     finally:
         async with AsyncSessionLocal() as db:
             await db.execute(delete(Document).where(Document.owner_id.in_([owner, other])))

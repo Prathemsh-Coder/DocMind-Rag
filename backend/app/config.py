@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     TOP_K_CHUNKS: int = Field(6, ge=1, le=50)
     MAX_CONTEXT_CHARS: int = Field(12000, gt=0)
     MIN_SIMILARITY_SCORE: float = 0.25
+    RERANK_ENABLED: bool = True
+    MIN_RERANK_SCORE: int = Field(50, ge=0, le=100)
     MAX_QUESTION_CHARS: int = 2000
 
     # Security & Rate Limiting
