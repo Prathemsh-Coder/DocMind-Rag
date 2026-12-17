@@ -1,5 +1,7 @@
 # DocMind RAG evaluation: Orivanta Labs
 
+**Test document:** [RAG_Test_Document.docx](fixtures/RAG_Test_Document.docx). For the original 20 questions, upload only this file. Do not upload this report; it contains the answer key.
+
 ## P0 retest · 17 December 2026
 
 **20/20 strict on the original suite, up from 18/20.** A separate nine-document test scored **10/10 on factual answers**, but exposed citation errors. These are individual local runs, not production guarantees. The [original evaluation](#baseline-evaluation) is preserved below.
